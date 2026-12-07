@@ -311,6 +311,38 @@ class Sound {
     this.bell(t + 0.08, mtof(b), 0.05, this.sfxBus, 1.8);
     if (n % 10 === 0 && n > 0) for (let i = 0; i < 5; i++) this.bell(t + 0.18 + i * 0.07, mtof(M.scale[i] + 24), 0.04, this.sfxBus, 2);
   }
+  // brushing an obstacle: gritty scrape + a wobbly "whoa" whoosh, varied every time
+  stumble(type, ground) {
+    if (!this.C) return;
+    const C = this.C, t = C.currentTime;
+    const pan = this.panner(rand(-0.3, 0.3)); pan.connect(this.sfxBus);
+    const sc = this.oneShotNoise(ground ? this.brown : this.white, t, 0.3), bp = C.createBiquadFilter(), g = C.createGain();
+    bp.type = 'bandpass'; bp.Q.value = rand(2, 5);
+    bp.frequency.setValueAtTime(ground ? rand(300, 600) : rand(1400, 2600), t); bp.frequency.exponentialRampToValueAtTime(ground ? 200 : rand(600, 1000), t + 0.2);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(ground ? 0.35 : 0.22, t + 0.008);
+    for (let i = 1; i < 6; i++) g.gain.setValueAtTime(rand(0.05, 0.2), t + i * rand(0.02, 0.04)); // grit
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+    sc.connect(bp); bp.connect(g); g.connect(pan);
+    // pebbles / chips
+    for (let i = 0; i < randi(2, 5); i++) {
+      const o = C.createOscillator(), og = C.createGain(), st = t + rand(0.03, 0.3), f = ground ? rand(300, 700) : rand(1800, 4200);
+      o.frequency.setValueAtTime(f, st); o.frequency.exponentialRampToValueAtTime(f * 0.7, st + 0.04);
+      og.gain.setValueAtTime(0.0001, st); og.gain.exponentialRampToValueAtTime(0.03, st + 0.002); og.gain.exponentialRampToValueAtTime(0.0001, st + 0.06);
+      o.connect(og); og.connect(pan); o.start(st); o.stop(st + 0.08);
+    }
+    // wobbling "whoa" air
+    const w = this.oneShotNoise(this.pink, t, 0.7), wbp = C.createBiquadFilter(), wg = C.createGain();
+    wbp.type = 'bandpass'; wbp.Q.value = 3;
+    const f0 = rand(500, 900);
+    wbp.frequency.setValueAtTime(f0, t);
+    for (let i = 1; i < 7; i++) wbp.frequency.linearRampToValueAtTime(f0 * (i % 2 ? rand(1.4, 2) : rand(0.6, 0.9)), t + i * 0.09);
+    wg.gain.setValueAtTime(0.0001, t); wg.gain.exponentialRampToValueAtTime(0.14, t + 0.05); wg.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
+    w.connect(wbp); wbp.connect(wg); wg.connect(pan);
+    if (type === 'dazed' || Math.random() < 0.25) { // little cartoon "tweet" of dizziness
+      const M = MOODS[this.mood];
+      for (let i = 0; i < 3; i++) this.bell(t + 0.12 + i * 0.09, mtof(M.scale[(4 - i) % 5] + 24), 0.02, this.sfxBus, 0.5);
+    }
+  }
   hit() {
     if (!this.C) return;
     const C = this.C, t = C.currentTime;

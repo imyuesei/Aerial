@@ -9,6 +9,7 @@
 const STEP = 1 / 30;
 const PIPE_W = 52, BODY_W = 46, CAP_H = 24, GAP = 100, SPACING = 148;
 const PIPE_V = 4, GRAV = 1, FLAP_V = -9, MAX_V = 10, R = 11.5;
+const R_BRUSH = R + 6; // outer 'balance' zone: touching it only makes the hero wobble (visual)
 
 const cv = document.getElementById('game');
 const ctx = cv.getContext('2d');
@@ -83,6 +84,22 @@ function crashed() {
   }
   return null;
 }
+// outer-zone contact: returns contact point + normal (pointing from obstacle to hero), or null
+function brushContact() {
+  if (S.y + R_BRUSH >= BASEY) return { x: PX, y: BASEY, nx: 0, ny: -1, ground: true };
+  const off = (PIPE_W - BODY_W) / 2;
+  for (const p of S.pipes) {
+    if (p.brushed || p.x > PX + R_BRUSH + 2 || p.x + PIPE_W < PX - R_BRUSH - 2) continue;
+    const top = p.gap, bot = p.gap + GAP;
+    const rects = [[p.x + off, -1e4, BODY_W, top - CAP_H + 1e4], [p.x, top - CAP_H, PIPE_W, CAP_H], [p.x, bot, PIPE_W, CAP_H], [p.x + off, bot + CAP_H, BODY_W, 1e4]];
+    for (const [x, y, w, h] of rects) {
+      const nx = clamp(PX, x, x + w), ny = clamp(S.y, y, y + h);
+      const dx = PX - nx, dy = S.y - ny, d = Math.hypot(dx, dy);
+      if (d < R_BRUSH) { p.brushed = true; return { x: nx, y: ny, nx: d ? dx / d : -1, ny: d ? dy / d : 0, ground: false }; }
+    }
+  }
+  return null;
+}
 function tick() {
   if (S.mode === 'title' || S.mode === 'ready') { S.scrollTicks++; return; }
   if (S.mode === 'play') {
@@ -93,6 +110,11 @@ function tick() {
     }
     const c = crashed();
     if (c) { die(c); return; }
+    if (S.brushCD > 0) S.brushCD--;
+    else {
+      const b = brushContact();
+      if (b) { const t = hero.stumble(b.nx, b.ny, b.x, b.y, b.ground); if (t) sfx.stumble(t, b.ground); S.brushCD = b.ground ? 24 : 10; }
+    }
     for (const p of S.pipes) {
       if (!p.scored && p.x + PIPE_W / 2 <= PX) { p.scored = true; S.score++; S.pop = 1; sfx.score(S.score); }
     }
@@ -124,7 +146,7 @@ function die(cause) {
   if (S.score > S.best) { S.best = S.score; S.newBest = true; saveBest(S.best); } else S.newBest = false;
 }
 function startGame() {
-  S.mode = 'play'; S.vy = 0; S.score = 0; S.pipes = []; S.newBest = false; S.help = false;
+  S.mode = 'play'; S.vy = 0; S.score = 0; S.pipes = []; S.newBest = false; S.help = false; S.brushCD = 0;
   ensurePipes();
   sfx.start();
 }
@@ -288,14 +310,6 @@ function drawUI() {
     drawText(ctx, S.best, cx + s * 20, y + s * 45, s * 2, S.newBest ? '#ffe27a' : '#ffffff');
     const again = 'TAP TO FLY AGAIN';
     if (S.panelT > 0.7 && Math.sin(S.time * 4) > -0.3) drawText(ctx, again, cx, y + h + s * 6, fit(again, s, VW * 0.9), '#ffffff');
-    ctx.globalAlpha = 1;
-  }
-  // caption (time of day + weather)
-  if (S.caption.t < 5 && S.caption.text) {
-    const a = Math.min(1, S.caption.t * 2) * Math.min(1, (5 - S.caption.t) * 1.5);
-    ctx.globalAlpha = a * 0.85;
-    const s = fit(S.caption.text, DH / 260, VW * 0.9);
-    drawText(ctx, S.caption.text, VX + s * 8, DH - s * 16, s, '#e8f0ff', 'left');
     ctx.globalAlpha = 1;
   }
   // review/debug help
