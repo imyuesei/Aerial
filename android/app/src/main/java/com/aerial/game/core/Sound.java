@@ -18,6 +18,10 @@ public final class Sound implements Synth.Ticker {
     public final Synth S;
     /** user toggles: music / score sounds / ambient (environment + jumps + impacts) */
     public volatile boolean chMusic = true, chScore = true, chAmbient = true;
+    /** in-game volume, 1..MAX_VOL in 3 dB steps (MAX_VOL is the previous full level) */
+    public static final int MAX_VOL = 10, DEFAULT_VOL = 3;
+    public volatile int volume = DEFAULT_VOL;
+    private static float volGain(int v) { return v <= 0 ? 0 : OUT_LEVEL * (float) Math.pow(10, (v - MAX_VOL) * 3 / 20.0); }
 
     // ---- latest world state, written by the game thread, read by the audio thread
     private final float[] w = new float[6];
@@ -27,6 +31,7 @@ public final class Sound implements Synth.Ticker {
     // ---- audio-thread state
     private Synth.Gain master, musicBus, musicEn, ambBus, ambEn, sfxBus, scoreBus, crickets;
     private Synth.Biquad musicFilter, ambFilter;
+    private Synth.Gain trim;
     private Synth.Node verb;
     private float[] white, pink, brown;
     private Loop wind, whistle, rain, rainLow, fallWind;
@@ -65,7 +70,7 @@ public final class Sound implements Synth.Ticker {
         master.to(hp).to(body).to(pres).to(comp).to(makeup).to(lim);
         // overall output level: the mix above is loud and dense, so trim it well below full scale so
         // even the lowest phone volume step is comfortable (about -14 dB)
-        Synth.Gain trim = C.gain(OUT_LEVEL);
+        trim = C.gain(volGain(volume));
         lim.to(trim);
         C.out = trim;
         // reverb
@@ -245,6 +250,7 @@ public final class Sound implements Synth.Ticker {
         set(scoreBus.gain, chScore ? 1 : 0, 0.03f);
         set(ambEn.gain, chAmbient ? 1 : 0, 0.08f);
         set(sfxBus.gain, chAmbient ? 0.9f : 0, 0.03f);
+        set(trim.gain, volGain(volume), 0.03f);
         // critters
         if (day > 0.6f && w[Env.RAIN] < 0.2f && w[Env.SNOW] < 0.3f && w[Env.STORM] < 0.1f) {
             birdT -= dt * (1 - w[Env.WIND] * 0.6f);
@@ -311,6 +317,14 @@ public final class Sound implements Synth.Ticker {
     public void hit() { S.post(this::doHit); }
     public void land() { S.post(this::doLand); }
     public void start() { S.post(this::doStart); }
+    /** short chime straight to the output so the volume can be judged while setting it */
+    public void preview() {
+        S.post(() -> {
+            if (master == null) return;
+            double t = S.time + 0.03;
+            for (int i = 0; i < 2; i++) bell(t + i * 0.09, mtof(mood.scale[(i * 2) % 5] + 12), 0.07f, master, 1.2f);
+        });
+    }
     public void setMuted(boolean m) { S.post(() -> { muted = m; if (master != null) set(master.gain, m ? 0 : vol, 0.05f); }); }
 
     private void doThunder(float dist) {

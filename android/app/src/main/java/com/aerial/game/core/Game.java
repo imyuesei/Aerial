@@ -59,6 +59,7 @@ public final class Game {
         sfx.chMusic = store.getInt("music", 1) != 0;
         sfx.chScore = store.getInt("score", 1) != 0;
         sfx.chAmbient = store.getInt("ambient", 1) != 0;
+        sfx.volume = clampi(store.getInt("volume", Sound.DEFAULT_VOL), 1, Sound.MAX_VOL);
         env.listener = dist -> { sfx.thunder(dist); if (dist < 0.35f) shake = Math.max(shake, 0.35f); };
     }
 
@@ -208,7 +209,13 @@ public final class Game {
     private void toggleChannel(int ch) {
         if (ch == 0) { sfx.chMusic = !sfx.chMusic; store.putInt("music", sfx.chMusic ? 1 : 0); }
         else if (ch == 1) { sfx.chScore = !sfx.chScore; store.putInt("score", sfx.chScore ? 1 : 0); }
-        else { sfx.chAmbient = !sfx.chAmbient; store.putInt("ambient", sfx.chAmbient ? 1 : 0); }
+        else if (ch == 2) { sfx.chAmbient = !sfx.chAmbient; store.putInt("ambient", sfx.chAmbient ? 1 : 0); }
+        else if (ch == 3 || ch == 4) { // volume - / +
+            int v = clampi(sfx.volume + (ch == 3 ? -1 : 1), 1, Sound.MAX_VOL);
+            sfx.volume = v; store.putInt("volume", v);
+            sfx.preview();
+        }
+        else if (ch == 5) return; // the volume row's label: ignore
     }
     public void setPaused(boolean p) {
         if (mode != PLAY && p) return;
@@ -393,9 +400,12 @@ public final class Game {
         String[] names = {"MUSIC", "SCORE SOUNDS", "AMBIENT + JUMPS"};
         boolean[] on = {sfx.chMusic, sfx.chScore, sfx.chAmbient};
         float rw = Math.max(bw, pad * 2 + s * 11 + Font.width("AMBIENT + JUMPS", s) + s * 8 + Font.width("OFF", s));
+        float btn = bh; // square - / + buttons, at least 44dp
+        rw = Math.max(rw, pad * 2 + Font.width("VOLUME", s) + s * 6 + btn * 2 + Font.width("10", s) + s * 6);
+        int rows = names.length + 1;
         float yy0 = by + bh + s;
-        d.rect(bx, yy0, rw, bh * names.length + s * 2, 0x100a28, 0.85f, false);
-        d.rect(bx, yy0, rw, s, 0xa0dcff, 0.4f, false); d.rect(bx, yy0 + bh * names.length + s, rw, s, 0xa0dcff, 0.4f, false);
+        d.rect(bx, yy0, rw, bh * rows + s * 2, 0x100a28, 0.85f, false);
+        d.rect(bx, yy0, rw, s, 0xa0dcff, 0.4f, false); d.rect(bx, yy0 + bh * rows + s, rw, s, 0xa0dcff, 0.4f, false);
         float y0 = yy0 + s;
         for (int i = 0; i < names.length; i++) {
             float yy = y0 + Math.round((bh - 7 * s) / 2);
@@ -407,6 +417,20 @@ public final class Game {
             uiRows.add(new float[]{bx, y0, rw, bh, i});
             y0 += bh;
         }
+        // volume: [-] n [+]
+        float yy = y0 + Math.round((bh - 7 * s) / 2);
+        Font.draw(d, "VOLUME", bx + pad, yy, s, 0xffffff, -1);
+        float plusX = bx + rw - pad / 2 - btn, numW = Font.width("10", s) + s * 6, minusX = plusX - numW - btn;
+        float inset = Math.max(s * 2, btn * 0.18f);
+        int v = sfx.volume;
+        box(d, minusX + inset, y0 + inset, btn - inset * 2, btn - inset * 2, s, v > 1 ? 0xbfe6ff : 0x5a6088, 1);
+        box(d, plusX + inset, y0 + inset, btn - inset * 2, btn - inset * 2, s, v < Sound.MAX_VOL ? 0xbfe6ff : 0x5a6088, 1);
+        Font.draw(d, "-", minusX + btn / 2, yy, s, v > 1 ? 0xffffff : 0x5a6088, 0);
+        Font.draw(d, "+", plusX + btn / 2, yy, s, v < Sound.MAX_VOL ? 0xffffff : 0x5a6088, 0);
+        Font.draw(d, String.valueOf(v), minusX + btn + numW / 2, yy, s, 0x8fffc0, 0);
+        uiRows.add(new float[]{minusX, y0, btn, bh, 3});
+        uiRows.add(new float[]{plusX, y0, btn, bh, 4});
+        uiRows.add(new float[]{bx, y0, rw, bh, 5});
     }
     /** status bar / cutout height in display pixels, so the menu button stays reachable */
     public float topInset = 0;
