@@ -17,6 +17,10 @@ const pc = makeCanvas(1, 1), pctx = pc.getContext('2d');
 const fg = makeCanvas(1, 1), fgx = fg.getContext('2d');
 const mask = makeCanvas(1, 1), mx = mask.getContext('2d');
 const fx = makeCanvas(1, 1), fxx = fx.getContext('2d');
+// hero layers (normal + additive light) kept apart from the scrolling scenery so the scenery can be
+// placed with sub-pixel precision on screen while everything stays pixel art
+const hc = makeCanvas(1, 1), hcx = hc.getContext('2d');
+const ha = makeCanvas(1, 1), hax = ha.getContext('2d');
 
 const env = new Env();
 const hero = new Hero();
@@ -57,7 +61,8 @@ function resize() {
   k = ph / 512; D = k * ps; WW = pw / k;
   PX = clamp(WW * 0.2, 50, 250);
   blurCv.width = Math.max(4, Math.round(pw / 6)); blurCv.height = Math.max(4, Math.round(ph / 6));
-  for (const c of [pc, fg, mask, fx]) { c.width = pw; c.height = ph; }
+  for (const c of [pc, fx, hc, ha]) { c.width = pw; c.height = ph; }
+  for (const c of [fg, mask]) { c.width = pw + 1; c.height = ph; } // +1: room for the sub-pixel shift
   env.resize(pw, ph, k);
   // vignette pre-rendered once at low res (a full-screen gradient fill per frame is costly on phones)
   vigCv.width = Math.max(8, Math.round(VW / 4)); vigCv.height = Math.max(8, Math.round(DH / 4));
@@ -283,25 +288,29 @@ function glowSprite(col) { return hero.glow(col); }
 function render() {
   const scroll = S.scroll, a = S.alpha;
   // --- pixel-art world
+  // Smooth scrolling: pillars and ground are rasterized at whole art pixels (crisp pixel art), and the
+  // remaining fraction of a pixel is applied when the layer is placed on screen at full resolution,
+  // so they glide evenly every frame instead of stepping in uneven 1-2 art-pixel jumps.
+  const fs = scroll * k, fi = Math.floor(fs), ff = fs - fi;
   env.crystals.length = 0;
   env.drawBack(pctx);
-  fgx.clearRect(0, 0, pw, ph);
+  fgx.clearRect(0, 0, pw + 1, ph);
   for (const p of S.pipes) {
     const x = S.mode === 'play' ? p.x - PIPE_V * a : p.x;
-    const xp = Math.round(x * k);
+    const xp = Math.round(x * k + ff);
     if (xp > pw + 4 || xp + env.capW < -4) continue;
     env.drawPillar(fgx, xp, Math.round(p.gap * k), Math.round((p.gap + GAP) * k), p.seed);
   }
-  env.drawGround(fgx);
+  env.drawGround(fgx, fi);
   // lighting: multiply by ambient color, masked to opaque scenery pixels
-  mx.clearRect(0, 0, pw, ph); mx.drawImage(fg, 0, 0);
-  fgx.globalCompositeOperation = 'multiply'; fgx.fillStyle = css(env.litColor()); fgx.fillRect(0, 0, pw, ph);
+  mx.clearRect(0, 0, pw + 1, ph); mx.drawImage(fg, 0, 0);
+  fgx.globalCompositeOperation = 'multiply'; fgx.fillStyle = css(env.litColor()); fgx.fillRect(0, 0, pw + 1, ph);
   fgx.globalCompositeOperation = 'destination-in'; fgx.drawImage(mask, 0, 0);
   fgx.globalCompositeOperation = 'source-over';
-  pctx.drawImage(fg, 0, 0);
-  env.drawEmissive(pctx);
-  if (VW < DW) { blurCtx.imageSmoothingEnabled = true; blurCtx.drawImage(pc, 0, 0, blurCv.width, blurCv.height); }
-  hero.drawPixel(pctx, k, scroll, env);
+  env.drawEmissive(fgx);
+  if (VW < DW) { blurCtx.imageSmoothingEnabled = true; blurCtx.drawImage(pc, 0, 0, blurCv.width, blurCv.height); blurCtx.drawImage(fg, 0, 0, blurCv.width, blurCv.height); }
+  hcx.clearRect(0, 0, pw, ph); hax.clearRect(0, 0, pw, ph);
+  hero.drawPixel(hcx, k, scroll, env, hax);
   // --- display
   const sh = S.shake * 6 * ps;
   const ox = VX + Math.round(rand(-sh, sh)), oy = Math.round(rand(-sh, sh));
@@ -318,6 +327,11 @@ function render() {
   ctx.beginPath(); ctx.rect(VX, 0, VW, DH); ctx.clip();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(pc, ox, oy, pw * ps, ph * ps);
+  const fgOx = ox - ff * ps;
+  ctx.drawImage(fg, fgOx, oy, (pw + 1) * ps, ph * ps);
+  ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(ha, ox, oy, pw * ps, ph * ps);
+  ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(hc, ox, oy, pw * ps, ph * ps);
+  env.crystalOx = -ff * ps;
   env.drawGlows(ctx, ps, ox, oy, glowSprite);
   hero.drawBloom(ctx, D, ox, oy, env);
   fxx.clearRect(0, 0, pw, ph);
@@ -359,9 +373,10 @@ function drawUI() {
     const s = Math.max(2, Math.round(Math.min(DH / 90, VW / 40) * (1 + S.pop * 0.25)));
     const y = DH * 0.07 - S.pop * u * 3;
     ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.18 + S.pop * 0.4;
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) drawText(ctx, S.score, cx + dx * s * 0.6, y + dy * s * 0.6, s, '#8fe9ff', 'center', null);
+    const go = Math.max(1, Math.round(s * 0.6));
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) drawText(ctx, S.score, Math.round(cx) + dx * go, Math.round(y) + dy * go, s, '#8fe9ff', 'center', null);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-    drawText(ctx, S.score, cx, y, s, '#ffffff');
+    drawText(ctx, S.score, Math.round(cx), Math.round(y), s, '#ffffff');
     const dpr = cv.width / cv.getBoundingClientRect().width || 1;
     const bw = Math.max(textWidth(S.score, s) + s * 8, 72 * dpr), bh = Math.max(s * 13, 60 * dpr);
     S.ui.score = { x: cx - bw / 2, y: Math.max(0, y + s * 3.5 - bh / 2), w: bw, h: bh };

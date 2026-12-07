@@ -940,15 +940,16 @@ class Env {
       this.crystals.push({ x: cx, y: gapTop, h: 3 + Math.floor(hash(seed * 2.2) * 4), up: false, col });
     }
   }
-  drawGround(ctx) {
+  drawGround(ctx, ipx) {
     const TW = this.groundTile.width;
-    const off = Math.round(((this.scroll * this.k) % TW + TW) % TW);
+    const base = ipx !== undefined ? ipx : Math.round(this.scroll * this.k);
+    const off = ((base % TW) + TW) % TW;
     const y = this.gy - this.groundOff;
-    for (let x = -off; x < this.pw; x += TW) ctx.drawImage(this.groundTile, x, y);
+    for (let x = -off; x < this.pw + 1; x += TW) ctx.drawImage(this.groundTile, x, y);
     // wet sheen when raining
     if (this.w.rain > 0.2) {
       ctx.fillStyle = `rgba(160,190,255,${this.w.rain * 0.25})`;
-      ctx.fillRect(0, this.gy + 4, this.pw, 1);
+      ctx.fillRect(0, this.gy + 4, this.pw + 1, 1);
     }
   }
   drawEmissive(ctx) {
@@ -974,7 +975,7 @@ class Env {
     for (const c of this.crystals) {
       const r = (10 + c.h * 2.4) * ps;
       dctx.globalAlpha = (0.18 + night * 0.4) * pulse;
-      const cx = c.x * ps + ox, cy = (c.up ? c.y - c.h / 2 : c.y + c.h / 2) * ps + oy;
+      const cx = c.x * ps + ox + (this.crystalOx || 0), cy = (c.up ? c.y - c.h / 2 : c.y + c.h / 2) * ps + oy;
       dctx.drawImage(glowSprite(c.col), cx - r, cy - r, r * 2, r * 2);
     }
     // god rays at low sun

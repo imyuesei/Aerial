@@ -42,10 +42,31 @@ class Sound {
     let C;
     try { C = new AC({ latencyHint: 'interactive' }); } catch (e) { C = new AC(); }
     this.C = C;
-    this.master = C.createGain(); this.master.gain.value = this.muted ? 0 : 0.9;
-    const comp = C.createDynamicsCompressor();
-    comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = 0.01; comp.release.value = 0.25;
-    this.master.connect(comp); comp.connect(C.destination);
+    // Phone speakers reproduce almost nothing below ~250 Hz and are much quieter than laptop
+    // speakers, so on touch devices the mix gets a speaker EQ (cut sub-bass, lift presence)
+    // and more loudness, with a limiter so nothing clips.
+    this.mobile = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    this.vol = this.mobile ? 2.2 : 0.9;
+    this.master = C.createGain(); this.master.gain.value = this.muted ? 0 : this.vol;
+    let comp = C.createDynamicsCompressor();
+    comp.threshold.value = this.mobile ? -22 : -16; comp.ratio.value = this.mobile ? 4 : 3.5; comp.attack.value = 0.01; comp.release.value = 0.25;
+    let head = this.master;
+    if (this.mobile) {
+      const hp = C.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 130; hp.Q.value = 0.7;
+      const pres = C.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 2600; pres.Q.value = 0.8; pres.gain.value = 5;
+      const body = C.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 600; body.Q.value = 0.9; body.gain.value = 3;
+      head.connect(hp); hp.connect(body); body.connect(pres); head = pres;
+    }
+    head.connect(comp);
+    let out = comp;
+    if (this.mobile) {
+      const makeup = C.createGain(); makeup.gain.value = 1.35;
+      const lim = C.createDynamicsCompressor();
+      lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+      comp.connect(makeup); makeup.connect(lim); out = lim;
+    }
+    out.connect(C.destination);
+    comp = out;
     this.analyser = C.createAnalyser(); this.analyser.fftSize = 1024; comp.connect(this.analyser); // signal meter for diagnostics
     // reverb
     this.verb = C.createConvolver(); this.verb.buffer = this.impulse(2.6, 2.8);
@@ -83,7 +104,7 @@ class Sound {
     this.nextNote = C.currentTime + 0.1;
     this.applyChannels();
   }
-  setMuted(m) { this.muted = m; if (this.C) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.C.currentTime, 0.05); }
+  setMuted(m) { this.muted = m; if (this.C) this.master.gain.setTargetAtTime(m ? 0 : this.vol, this.C.currentTime, 0.05); }
   send(node, amt) { const g = this.C.createGain(); g.gain.value = amt; node.connect(g); g.connect(this.verb); return g; }
   impulse(sec, decay) {
     const C = this.C, len = Math.floor(C.sampleRate * sec), b = C.createBuffer(2, len, C.sampleRate);
@@ -135,6 +156,7 @@ class Sound {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
     g.connect(bus || this.musicBus);
     [[1, 1], [2.76, 0.45], [5.4, 0.22], [8.93, 0.1]].forEach(([m, a]) => {
+      if (f * m > 16000) return;
       const o = C.createOscillator(), og = C.createGain(); o.frequency.value = f * m; og.gain.value = a;
       o.connect(og); og.connect(g); o.start(t); o.stop(t + decay + 0.1);
     });
@@ -153,8 +175,10 @@ class Sound {
     this.pads = [];
     for (const n of chord) {
       const g = C.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(0.018, t, 1.2);
-      const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 450 + light * 1000; lp.Q.value = 0.6;
-      const oscs = [-7, 7].map((dt) => { const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(n); o.detune.value = dt; o.connect(lp); o.start(t); return o; });
+      const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 450 + light * 1000 + (this.mobile ? 700 : 0); lp.Q.value = 0.6;
+      // on phones, lift bass notes an octave into the range the speaker can actually play
+      const nn = this.mobile && n < 48 ? n + 12 : n;
+      const oscs = [-7, 7].map((dt) => { const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(nn); o.detune.value = dt; o.connect(lp); o.start(t); return o; });
       lp.connect(g); g.connect(this.musicBus);
       this.pads.push({ g, oscs });
     }

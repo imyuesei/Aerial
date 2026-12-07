@@ -683,49 +683,50 @@ class Hero {
   }
 
   // draw into the pixel-art canvas (same grid as the world)
-  drawPixel(ctx, k, scroll, env) {
+  drawPixel(ctx, k, scroll, env, addCtx) {
     if (!this.J) return;
     const night = 1 - env.pal.light;
     const X = (wx) => Math.round((wx - scroll) * k), Y = (y) => Math.round(y * k);
     const [sx, sy] = this.rasterize(k, env);
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
+    const A = addCtx || ctx; // light effects (additive) can go to their own layer
+    A.save();
+    A.globalCompositeOperation = 'lighter';
     // banded halo, like the sun and moon
     const c = this.J.mid, hx = c[0] * k, hy = c[1] * k;
-    ctx.fillStyle = '#7fd4ff';
-    for (const [r, a] of [[11, 0.05], [8, 0.07], [5.5, 0.1]]) { ctx.globalAlpha = a * (0.6 + night * 0.8); pixelDisc(ctx, hx, hy, r); }
+    A.fillStyle = '#7fd4ff';
+    for (const [r, a] of [[11, 0.05], [8, 0.07], [5.5, 0.1]]) { A.globalAlpha = a * (0.6 + night * 0.8); pixelDisc(A, hx, hy, r); }
     // light trail
     const tr = this.trail;
     for (let i = 1; i < tr.length; i++) {
       const f = i / tr.length;
-      ctx.globalAlpha = f * (0.45 + night * 0.3);
-      ctx.fillStyle = css(mixc([150, 120, 255], [150, 240, 255], f));
+      A.globalAlpha = f * (0.45 + night * 0.3);
+      A.fillStyle = css(mixc([150, 120, 255], [150, 240, 255], f));
       const a = tr[i - 1], b = tr[i];
       const x0 = (a.wx - scroll) * k, y0 = a.y * k, x1 = (b.wx - scroll) * k, y1 = b.y * k;
       const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
-      for (let j = 0; j < n; j++) { const t = j / n; ctx.fillRect(Math.round(lerp(x0, x1, t)), Math.round(lerp(y0, y1, t)), 1, f > 0.7 ? 2 : 1); }
+      for (let j = 0; j < n; j++) { const t = j / n; A.fillRect(Math.round(lerp(x0, x1, t)), Math.round(lerp(y0, y1, t)), 1, f > 0.7 ? 2 : 1); }
     }
     // afterimages
     for (const g of this.ghosts) {
-      ctx.globalAlpha = (1 - g.life / 0.2) * 0.32;
-      ctx.drawImage(g.cv, Math.round(g.wx - scroll * k), g.y);
+      A.globalAlpha = (1 - g.life / 0.2) * 0.32;
+      A.drawImage(g.cv, Math.round(g.wx - scroll * k), g.y);
     }
     // rings
-    ctx.fillStyle = '#bff0ff';
+    A.fillStyle = '#bff0ff';
     for (const r of this.rings) {
       const f = r.life / r.max, rad = (r.r + f * (r.big ? 60 : 22)) * k;
-      ctx.globalAlpha = (1 - f) * 0.8;
+      A.globalAlpha = (1 - f) * 0.8;
       const n = Math.max(8, Math.ceil(rad * 7)), cx = X(r.wx), cy = Y(r.y);
-      for (let i = 0; i < n; i++) { const a = (i / n) * TAU; ctx.fillRect(Math.round(cx + Math.cos(a) * rad), Math.round(cy + Math.sin(a) * rad), 1, 1); }
+      for (let i = 0; i < n; i++) { const a = (i / n) * TAU; A.fillRect(Math.round(cx + Math.cos(a) * rad), Math.round(cy + Math.sin(a) * rad), 1, 1); }
     }
     // particles
     for (const p of this.parts) {
       const f = p.life / p.max;
-      ctx.globalAlpha = (1 - f) * (f < 0.1 ? f * 10 : 1);
-      ctx.fillStyle = css(p.col);
-      ctx.fillRect(X(p.wx), Y(p.y), p.size, p.size);
+      A.globalAlpha = (1 - f) * (f < 0.1 ? f * 10 : 1);
+      A.fillStyle = css(p.col);
+      A.fillRect(X(p.wx), Y(p.y), p.size, p.size);
     }
-    ctx.restore();
+    A.restore();
     // the sprite itself
     ctx.drawImage(this.spr, sx, sy);
     // "!" pops above the head when balance is lost
