@@ -23,7 +23,7 @@
         refreshMs: typeof refreshMs !== 'undefined' ? +refreshMs.toFixed(2) : null, frameDiv: typeof frameDiv !== 'undefined' ? frameDiv : null,
         q: typeof qLevel !== 'undefined' ? qLevel : null, canvas: cv.width + 'x' + cv.height, dpr: window.devicePixelRatio,
         audio: C ? C.state : 'none', audioTime: C ? +C.currentTime.toFixed(2) : 0, sampleRate: C ? C.sampleRate : 0,
-        baseLatency: C && C.baseLatency, rms: +rms.toFixed(4), unlocked: !!sfx.unlocked, ch: sfx.ch,
+        baseLatency: C && C.baseLatency, rms: +rms.toFixed(4), mobileMix: !!sfx.mobile, unlocked: !!sfx.unlocked, ch: sfx.ch,
         mode: S.mode, score: S.score, errors: errs.length,
       }));
       n = 0; worst = 0; slow = 0; t0 = now;

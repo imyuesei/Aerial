@@ -45,7 +45,7 @@ class Sound {
     // Phone speakers reproduce almost nothing below ~250 Hz and are much quieter than laptop
     // speakers, so on touch devices the mix gets a speaker EQ (cut sub-bass, lift presence)
     // and more loudness, with a limiter so nothing clips.
-    this.mobile = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    this.mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     this.vol = this.mobile ? 2.2 : 0.9;
     this.master = C.createGain(); this.master.gain.value = this.muted ? 0 : this.vol;
     let comp = C.createDynamicsCompressor();
