@@ -45,7 +45,7 @@ class Sound {
     comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = 0.01; comp.release.value = 0.25;
     this.master.connect(comp); comp.connect(C.destination);
     // reverb
-    this.verb = C.createConvolver(); this.verb.buffer = this.impulse(4.2, 2.4);
+    this.verb = C.createConvolver(); this.verb.buffer = this.impulse(2.6, 2.8);
     const vOut = C.createGain(); vOut.gain.value = 0.55; this.verb.connect(vOut); vOut.connect(this.master);
     // noise buffers
     this.white = this.noise('white', 3); this.pink = this.noise('pink', 4); this.brown = this.noise('brown', 4);

@@ -12,7 +12,7 @@ const PIPE_V = 4, GRAV = 1, FLAP_V = -9, MAX_V = 10, R = 11.5;
 const R_BRUSH = R + 6; // outer 'balance' zone: touching it only makes the hero wobble (visual)
 
 const cv = document.getElementById('game');
-const ctx = cv.getContext('2d');
+const ctx = cv.getContext('2d', { alpha: false, desynchronized: true });
 const pc = makeCanvas(1, 1), pctx = pc.getContext('2d');
 const fg = makeCanvas(1, 1), fgx = fg.getContext('2d');
 const mask = makeCanvas(1, 1), mx = mask.getContext('2d');
@@ -25,6 +25,11 @@ const sfx = new Sound();
 let DW, DH, pw, ph, ps, k, D, WW, PX = 57, VX = 0, VW = 1;
 const blurCv = makeCanvas(1, 1), blurCtx = blurCv.getContext('2d');
 let vignette = null;
+// performance: render resolution cap (display canvas height) chosen per device, lowered
+// automatically if frames run long. Pixel art is upscaled, so a lower cap costs little visually.
+const QUALITY = [1100, 900, 720];
+let qLevel = 0;
+const vigCv = makeCanvas(1, 1);
 
 function loadBest() { try { return +localStorage.getItem('aerial_best') || 0; } catch (e) { return 0; } }
 function saveBest(v) { try { localStorage.setItem('aerial_best', String(v)); } catch (e) { /* ignore */ } }
@@ -39,8 +44,8 @@ const S = {
 };
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cw = window.innerWidth, ch = window.innerHeight;
+  const dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, 2, QUALITY[qLevel] / ch));
   cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
   DW = cv.width; DH = cv.height;
@@ -54,8 +59,13 @@ function resize() {
   blurCv.width = Math.max(4, Math.round(pw / 6)); blurCv.height = Math.max(4, Math.round(ph / 6));
   for (const c of [pc, fg, mask, fx]) { c.width = pw; c.height = ph; }
   env.resize(pw, ph, k);
-  vignette = ctx.createRadialGradient(VX + VW / 2, DH / 2, Math.min(VW, DH) * 0.35, VX + VW / 2, DH / 2, Math.hypot(VW, DH) * 0.62);
+  // vignette pre-rendered once at low res (a full-screen gradient fill per frame is costly on phones)
+  vigCv.width = Math.max(8, Math.round(VW / 4)); vigCv.height = Math.max(8, Math.round(DH / 4));
+  const vg = vigCv.getContext('2d'), vw = vigCv.width, vh = vigCv.height;
+  vignette = vg.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * 0.35, vw / 2, vh / 2, Math.hypot(vw, vh) * 0.62);
   vignette.addColorStop(0, 'rgba(8,4,24,0)'); vignette.addColorStop(1, 'rgba(8,4,24,0.55)');
+  vg.clearRect(0, 0, vw, vh); vg.fillStyle = vignette; vg.fillRect(0, 0, vw, vh);
+  env.lowFx = qLevel >= 2;
 }
 window.addEventListener('resize', resize);
 resize();
@@ -286,7 +296,7 @@ function render() {
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(fx, ox, oy, pw * ps, ph * ps);
   // --- post
-  ctx.fillStyle = vignette; ctx.fillRect(0, 0, DW, DH);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(vigCv, VX, 0, VW, DH);
   if (env.w.storm > 0.05) { ctx.fillStyle = `rgba(6,6,20,${env.w.storm * 0.18})`; ctx.fillRect(0, 0, DW, DH); }
   if (S.white > 0.01) { ctx.fillStyle = `rgba(255,240,250,${S.white * 0.7})`; ctx.fillRect(0, 0, DW, DH); }
   drawUI();
@@ -423,12 +433,27 @@ function drawSoundMenu() {
 }
 
 let last = performance.now();
+// cap rendering at ~60 fps: 90/120 Hz phone screens would otherwise draw every frame twice
+const MIN_FRAME = 1000 / 61;
+let perfAcc = 0, perfN = 0, perfSlow = 0, perfT = 0;
 function frame(now) {
-  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  requestAnimationFrame(frame);
+  if (now - last < MIN_FRAME - 1.5) return;
+  const raw = now - last;
+  const dt = Math.min(0.05, Math.max(0, raw / 1000));
   last = now;
+  const t0 = performance.now();
   if (!S.paused) update(dt);
   render();
-  requestAnimationFrame(frame);
+  // adaptive quality: if the work per frame or the frame interval stays long, step resolution down
+  perfAcc += performance.now() - t0; perfN++;
+  if (raw > 24 && raw < 200) perfSlow++;
+  perfT += raw;
+  if (perfT > 2500) {
+    const busy = perfAcc / perfN, slowFrac = perfSlow / perfN;
+    if (qLevel < QUALITY.length - 1 && (busy > 12 || slowFrac > 0.25) && !document.hidden) { qLevel++; resize(); }
+    perfAcc = perfN = perfSlow = perfT = 0;
+  }
 }
 setCaption('calm');
 S.lastPhase = phaseName(env.t);

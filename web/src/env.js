@@ -632,22 +632,28 @@ class Env {
   }
   drawBack(ctx) {
     const pw = this.pw, ph = this.ph, gy = this.gy, pal = this.pal, w = this.w, T = this.time;
-    // banded sky
-    const bands = 28;
-    for (let i = 0; i < bands; i++) {
-      const f = i / (bands - 1);
-      const c = f < 0.55 ? mixc(pal.top, pal.mid, f / 0.55) : mixc(pal.mid, pal.hor, (f - 0.55) / 0.45);
-      const y0 = Math.floor((gy * i) / bands), y1 = Math.floor((gy * (i + 1)) / bands);
-      ctx.fillStyle = css(c); ctx.fillRect(0, y0, pw, y1 - y0 + 1);
+    // banded sky, cached in a 1-px-wide strip (the palette drifts slowly) and stretched across
+    if (!this.skyCv || this.skyCv.height !== ph) { this.skyCv = makeCanvas(1, ph); this.skyN = 0; }
+    if ((this.skyN = (this.skyN || 0) - 1) <= 0) {
+      this.skyN = 6;
+      const sc = this.skyCv.getContext('2d'), bands = 28;
+      for (let i = 0; i < bands; i++) {
+        const f = i / (bands - 1);
+        const c = f < 0.55 ? mixc(pal.top, pal.mid, f / 0.55) : mixc(pal.mid, pal.hor, (f - 0.55) / 0.45);
+        const y0 = Math.floor((gy * i) / bands), y1 = Math.floor((gy * (i + 1)) / bands);
+        sc.fillStyle = css(c); sc.fillRect(0, y0, 1, y1 - y0 + 1);
+      }
+      sc.fillStyle = css(pal.hor); sc.fillRect(0, gy, 1, ph - gy);
     }
-    ctx.fillStyle = css(pal.hor); ctx.fillRect(0, gy, pw, ph - gy);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.skyCv, 0, 0, pw, ph);
     // stars & milky way
     if (pal.stars > 0.01) {
       ctx.globalAlpha = pal.stars * 0.75; ctx.drawImage(this.milky, 0, 0); ctx.globalAlpha = 1;
       for (const s of this.stars) {
         const a = pal.stars * s.b * (0.55 + 0.45 * Math.sin(T * s.tw + s.ph));
         if (a < 0.03) continue;
-        ctx.globalAlpha = a; ctx.fillStyle = css(s.c);
+        ctx.globalAlpha = a; ctx.fillStyle = s.cs || (s.cs = css(s.c));
         const x = Math.round(((s.x - this.scroll * 0.00002) % 1 + 1) % 1 * pw), y = Math.round(s.y * gy);
         ctx.fillRect(x, y, 1, 1);
         if (s.big && a > 0.5) { ctx.globalAlpha = a * 0.5; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); }
@@ -938,7 +944,7 @@ class Env {
     // god rays at low sun
     const sun = this.sunPos();
     const rayAmt = clamp(1 - Math.abs(pal.lightRaw - 0.6) / 0.35, 0, 1) * (1 - this.w.cloud) * (sun.u > 0 && sun.u < 1 ? 1 : 0);
-    if (rayAmt > 0.02) {
+    if (rayAmt > 0.02 && !this.lowFx) {
       const sx = sun.x * ps + ox, sy = sun.y * ps + oy;
       const len = this.ph * ps * 1.4;
       for (let i = 0; i < 7; i++) {
