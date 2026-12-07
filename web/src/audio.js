@@ -39,7 +39,9 @@ class Sound {
     if (this.C) { if (this.C.state !== 'running') this.C.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    const C = (this.C = new AC());
+    let C;
+    try { C = new AC({ latencyHint: 'interactive' }); } catch (e) { C = new AC(); }
+    this.C = C;
     this.master = C.createGain(); this.master.gain.value = this.muted ? 0 : 0.9;
     const comp = C.createDynamicsCompressor();
     comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = 0.01; comp.release.value = 0.25;
@@ -419,6 +421,19 @@ class Sound {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.75);
     s.connect(bp); bp.connect(g); g.connect(this.sfxBus);
     for (let i = 0; i < 3; i++) this.bell(t + 0.1 + i * 0.08, mtof(M.scale[i * 2 % 5] + 12), 0.04, this.sfxBus, 1.5);
+  }
+  // called on completed gestures: creates/resumes the context and plays a silent sample,
+  // which is what actually unlocks audio output on mobile browsers and Android WebView
+  unlock() {
+    this.init();
+    const C = this.C;
+    if (!C) return;
+    if (C.state !== 'running') C.resume();
+    if (!this.unlocked) {
+      this.unlocked = true;
+      const b = C.createBuffer(1, 1, C.sampleRate), s = C.createBufferSource();
+      s.buffer = b; s.connect(C.destination); s.start(0);
+    }
   }
   suspend() { if (this.C && this.C.state === 'running') this.C.suspend(); }
   resume() { if (this.C && this.C.state === 'suspended') this.C.resume(); }

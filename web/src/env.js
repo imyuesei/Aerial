@@ -59,6 +59,7 @@ const LAYER_DEFS = [
 
 const CRYSTAL_COLS = [hexc('#ff7ad9'), hexc('#7ef3ff'), hexc('#ffd36e'), hexc('#b28bff')];
 
+function sigDiff(a, b) { let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m; }
 class Env {
   constructor() {
     this.cycle = 210;            // seconds per full day
@@ -137,7 +138,7 @@ class Env {
     const gy = this.gy;
     for (const L of this.layers) {
       L.P = Math.max(pw + 2, Math.round(L.period * k));
-      L.cv = makeCanvas(L.P, gy + 4); L.ctx = L.cv.getContext('2d');
+      L.cv = makeCanvas(L.P, gy + 4); L.ctx = L.cv.getContext('2d'); L.mat = null; L.img = null; L.sig = null;
       L.h = new Float32Array(L.P);
       for (let x = 0; x < L.P; x++) L.h[x] = this.layerHeight(L, x / L.P) * gy;
       L.trees = [];
@@ -205,54 +206,44 @@ class Env {
     return u < 0.5 ? -1 : 1;
   }
 
-  renderLayer(L) {
-    const ctx = L.ctx, gy = this.gy, P = L.P, pal = this.pal, w = this.w;
-    ctx.clearRect(0, 0, P, gy + 4);
-    const fog = clamp(L.fog + w.fog * 0.3 * (1 - L.fog), 0, 0.95);
-    const base = mixc(pal.mtn, pal.hor, fog);
-    const lit = mixc(base, pal.glow, 0.18 * pal.light + 0.06);
-    const shade = mixc(base, pal.mtn, 0.22 * (1 - fog));
-    const snowLit = mixc(mulc([244, 248, 255], pal.amb), pal.hor, fog * 0.65);
-    const snowShade = mixc(snowLit, base, 0.35);
-    const ld = this.lightDir();
-    const H = L.h;
-    // base silhouettes
-    ctx.fillStyle = css(base);
-    ctx.beginPath();
-    for (let x = 0; x < P; x++) { const top = Math.round(gy - H[x]); ctx.rect(x, top, 1, gy + 4 - top); }
-    ctx.fill();
-    // face shading (Celeste-like rim on the lit side, dark on the other)
-    const litPath = new Path2D(), shadePath = new Path2D();
+  // Layer geometry is rasterized once into a material map (which colour each pixel takes);
+  // re-lighting for the time of day is then a cheap per-pixel palette lookup + one upload,
+  // instead of re-drawing thousands of tiny rects (which caused frame hitches on phones).
+  buildLayerMat(L) {
+    const gy = this.gy, P = L.P, H = L.h, Hh = gy + 4, ld = this.lightDir();
+    const mat = L.mat && L.mat.length === P * Hh ? L.mat : new Uint8Array(P * Hh);
+    mat.fill(0);
+    const col = (x, y0, h, m) => {
+      if (x < 0 || x >= P) return;
+      const a = Math.max(0, y0), b = Math.min(Hh, y0 + h);
+      for (let y = a; y < b; y++) mat[y * P + x] = m;
+    };
+    const row = (x0, y, w, m) => {
+      if (y < 0 || y >= Hh) return;
+      const a = Math.max(0, x0), b = Math.min(P, x0 + w), o = y * P;
+      for (let x = a; x < b; x++) mat[o + x] = m;
+    };
+    for (let x = 0; x < P; x++) { const top = Math.round(gy - H[x]); col(x, top, Hh - top, 1); }
     for (let x = 0; x < P; x++) {
       const s = H[(x + 2) % P] - H[(x - 2 + P) % P];
       const top = Math.round(gy - H[x]);
       const depth = Math.min(H[x] * 0.5, 3 + Math.abs(s) * 6);
-      if (s * -ld > 0.25) litPath.rect(x, top, 1, Math.round(depth));
-      else if (s * -ld < -0.25) shadePath.rect(x, top + 1, 1, Math.round(H[x] * 0.9));
+      if (s * -ld > 0.25) col(x, top, Math.round(depth), 3);
+      else if (s * -ld < -0.25) col(x, top + 1, Math.round(H[x] * 0.9), 2);
     }
-    ctx.fillStyle = css(shade); ctx.fill(shadePath);
-    ctx.fillStyle = css(lit); ctx.fill(litPath);
-    // snow caps
-    const snowLine = L.snow !== undefined ? L.snow * gy * (1 - this.snowCover * 0.35) : (this.snowCover > 0.5 ? 0 : 1e9);
     if (L.snow !== undefined) {
-      const sp = new Path2D(), ssp = new Path2D();
+      const snowLine = L.snow * gy * (1 - this.snowCover * 0.35);
       for (let x = 0; x < P; x++) {
         if (H[x] > snowLine) {
           const top = Math.round(gy - H[x]);
           const jag = 2 + hash(x * 0.37 + L.seed) * 3;
           const d = Math.round(Math.min((H[x] - snowLine) * 0.7 + jag, H[x]));
           const s = H[(x + 2) % P] - H[(x - 2 + P) % P];
-          (s * -ld > -0.1 ? sp : ssp).rect(x, top, 1, d);
+          col(x, top, d, s * -ld > -0.1 ? 5 : 4);
         }
       }
-      ctx.fillStyle = css(snowShade); ctx.fill(ssp);
-      ctx.fillStyle = css(snowLit); ctx.fill(sp);
     }
-    // trees
     if (L.trees.length) {
-      const tc = mixc(base, pal.mtn, 0.35);
-      const tl = mixc(tc, pal.glow, 0.12 * pal.light + 0.04);
-      const tp = new Path2D(), tlp = new Path2D(), tsp = new Path2D();
       const sc = this.snowCover;
       for (const t of L.trees) {
         const bx = t.x, by = Math.round(gy - H[t.x % P]) + 2;
@@ -262,25 +253,49 @@ class Env {
           const rel = r / t.h, tier = (r % tierLen) / tierLen;
           const half = Math.round((rel * 0.7 + tier * 0.45) * t.hw);
           const y = top + r;
-          if (sc > 0.15 && tier < 0.34 && hash(t.x + r) < sc) { tsp.rect(bx - half, y, half * 2 + 1, 1); continue; }
-          tp.rect(bx - half, y, half * 2 + 1, 1);
-          if (half > 0) tlp.rect(ld < 0 ? bx - half : bx + half, y, 1, 1);
+          if (sc > 0.15 && tier < 0.34 && hash(t.x + r) < sc) { row(bx - half, y, half * 2 + 1, 8); continue; }
+          row(bx - half, y, half * 2 + 1, 6);
+          if (half > 0) row(ld < 0 ? bx - half : bx + half, y, 1, 7);
         }
-        tp.rect(bx, by - 1, 1, 3);
+        col(bx, by - 1, 3, 6);
       }
-      ctx.fillStyle = css(tc); ctx.fill(tp);
-      ctx.fillStyle = css(tl); ctx.fill(tlp);
-      ctx.fillStyle = css(snowLit); ctx.fill(tsp);
     }
-    // banded atmospheric haze toward the base
-    ctx.globalCompositeOperation = 'source-atop';
-    const bands = 5;
-    for (let i = 0; i < bands; i++) {
-      const y0 = Math.round(gy - (gy * 0.32) * (1 - i / bands));
-      ctx.fillStyle = css(pal.hor, (0.03 + 0.035 * i) * (0.4 + fog));
-      ctx.fillRect(0, y0, P, gy + 4 - y0);
+    L.mat = mat;
+  }
+
+  renderLayer(L) {
+    const gy = this.gy, P = L.P, pal = this.pal, w = this.w, Hh = gy + 4;
+    const key = this.lightDir() + '|' + Math.round(this.snowCover * 24);
+    if (L.matKey !== key || !L.mat) { this.buildLayerMat(L); L.matKey = key; }
+    const fog = clamp(L.fog + w.fog * 0.3 * (1 - L.fog), 0, 0.95);
+    const base = mixc(pal.mtn, pal.hor, fog);
+    const lit = mixc(base, pal.glow, 0.18 * pal.light + 0.06);
+    const shade = mixc(base, pal.mtn, 0.22 * (1 - fog));
+    const snowLit = mixc(mulc([244, 248, 255], pal.amb), pal.hor, fog * 0.65);
+    const snowShade = mixc(snowLit, base, 0.35);
+    const tc = mixc(base, pal.mtn, 0.35);
+    const tl = mixc(tc, pal.glow, 0.12 * pal.light + 0.04);
+    const mats = [null, base, shade, lit, snowShade, snowLit, tc, tl, snowLit];
+    // banded atmospheric haze toward the base (same bands as before, applied per row)
+    const bands = 5, y0s = [], as = [];
+    for (let i = 0; i < bands; i++) { y0s.push(Math.round(gy - (gy * 0.32) * (1 - i / bands))); as.push((0.03 + 0.035 * i) * (0.4 + fog)); }
+    if (!L.img || L.img.width !== P || L.img.height !== Hh) { L.img = L.ctx.createImageData(P, Hh); L.u32 = new Uint32Array(L.img.data.buffer); }
+    const u32 = L.u32, mat = L.mat, lut = new Uint32Array(9);
+    let lastBand = -2;
+    for (let y = 0; y < Hh; y++) {
+      let nb = -1; for (let i = 0; i < bands; i++) if (y >= y0s[i]) nb = i;
+      if (nb !== lastBand) {
+        lastBand = nb;
+        for (let m = 1; m < 9; m++) {
+          let c = mats[m];
+          for (let i = 0; i <= nb; i++) c = mixc(c, pal.hor, as[i]);
+          lut[m] = (255 << 24) | (clamp(c[2] | 0, 0, 255) << 16) | (clamp(c[1] | 0, 0, 255) << 8) | clamp(c[0] | 0, 0, 255);
+        }
+      }
+      const o = y * P;
+      for (let x = 0; x < P; x++) { const m = mat[o + x]; u32[o + x] = m ? lut[m] : 0; }
     }
-    ctx.globalCompositeOperation = 'source-over';
+    L.ctx.putImageData(L.img, 0, 0);
   }
 
   renderClouds() {
@@ -440,6 +455,13 @@ class Env {
     p.light = base.light * (1 - c * 0.35);
     return p;
   }
+  // compact numeric fingerprint of everything the cached layers depend on
+  paletteSig() {
+    const p = this.pal, w = this.w;
+    return [p.mtn[0], p.mtn[1], p.mtn[2], p.hor[0], p.hor[1], p.hor[2], p.glow[0], p.glow[1], p.glow[2],
+      p.amb[0], p.amb[1], p.amb[2], p.mid[0], p.mid[1], p.mid[2], p.top[0], p.top[1], p.top[2],
+      p.light * 255, w.fog * 255, w.cloud * 255, this.snowCover * 255, this.lightDir() * 1000];
+  }
   litColor() { // ambient multiply for foreground
     let a = this.pal.amb;
     a = mixc(a, scalec(a, 0.8), this.w.rain * 0.4);
@@ -487,10 +509,24 @@ class Env {
     }
     this.flash = Math.max(fl, this.flash * Math.exp(-dt * 9));
     // palette-dependent caches
+    // Re-render a cached layer only when the light/weather has visibly moved since it was last drawn,
+    // and at most one cache job per frame, so there are no periodic CPU spikes (hitches).
     this.layerTimer -= dt;
-    if (this.layerTimer <= 0) { this.renderLayer(this.layers[this.layerIdx++ % this.layers.length]); this.layerTimer = 0.12; }
+    if (this.layerTimer <= 0) {
+      this.layerTimer = 0.1;
+      const sig = this.paletteSig();
+      for (let n = 0; n < this.layers.length; n++) {
+        const L = this.layers[this.layerIdx++ % this.layers.length];
+        if (!L.sig || sigDiff(L.sig, sig) > 2.5) { this.renderLayer(L); L.sig = sig; break; }
+      }
+    }
     this.cloudTimer -= dt;
-    if (this.cloudTimer <= 0) { this.renderClouds(); this.renderFog(); this.buildGroundTile(); this.cloudTimer = 0.6; }
+    if (this.cloudTimer <= 0) {
+      this.cloudTimer = 0.5;
+      const sig = this.paletteSig();
+      if (!this.cloudSig || sigDiff(this.cloudSig, sig) > 3) { this.renderClouds(); this.renderFog(); this.cloudSig = sig; }
+      this.buildGroundTile();
+    }
 
     const sPx = dScroll * k; // px moved this frame
     // ---- rain

@@ -40,7 +40,7 @@ const S = {
   scrollTicks: 0, acc: 0, alpha: 0, time: 0,
   landed: false, panelT: 0, shake: 0, white: 0, pop: 0, fade: 1,
   caption: { text: '', t: 99 }, lastPhase: '', muted: false, help: true,
-  paused: false, menuOpen: false, ui: { sound: null, rows: [], score: null },
+  paused: false, menuOpen: false, ryOff: 0, ui: { sound: null, rows: [], score: null },
 };
 
 function resize() {
@@ -163,13 +163,26 @@ function startGame() {
   sfx.start();
 }
 function toReady() {
-  S.mode = 'ready'; S.y = S.py = 244; S.vy = 0; S.pipes = []; S.landed = false;
+  S.mode = 'ready'; S.y = S.py = 244; S.ryOff = 0; S.vy = 0; S.pipes = []; S.landed = false;
   hero.reset();
+}
+// Input is applied the instant the touch arrives instead of waiting for the next 30 Hz tick.
+// The tick runs early and its time is borrowed from the accumulator (acc goes negative), so the
+// simulation still advances exactly 30 ticks per second and the physics stay identical.
+function flapNow() {
+  const before = S.mode === 'play' ? heroRenderY() : S.y;
+  S.flapQ = true;
+  tick();
+  S.acc = Math.max(S.acc - STEP, -STEP);
+  S.alpha = S.acc / STEP;
+  // the tick lands mid-frame; blend away the tiny positional step over a few ms so the
+  // direction change is instant but the sprite never pops
+  if (S.mode === 'play') S.ryOff = clamp(S.ryOff + before - heroRenderY(), -24, 24);
 }
 function press() {
   sfx.init();
-  if (S.mode === 'title' || S.mode === 'ready') { startGame(); S.flapQ = true; }
-  else if (S.mode === 'play') S.flapQ = true;
+  if (S.mode === 'title' || S.mode === 'ready') { startGame(); S.acc = 0; flapNow(); }
+  else if (S.mode === 'play') flapNow();
   else if (S.mode === 'dead' && S.landed && S.panelT > 0.7) toReady();
 }
 
@@ -209,6 +222,9 @@ cv.addEventListener('pointerdown', (e) => {
   press();
 });
 cv.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+// Mobile browsers only allow audio to start on a completed gesture (touchend / pointerup / click),
+// not on touch-down, so unlock and resume the audio context on those too.
+for (const ev of ['touchend', 'pointerup', 'click', 'keydown']) window.addEventListener(ev, () => { if (!S.paused) sfx.unlock(); }, { passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (S.mode === 'play') S.paused = true; sfx.suspend(); }
   else { if (!S.paused) sfx.resume(); last = performance.now(); }
@@ -224,6 +240,18 @@ env.onWeather = (type) => setCaption(type);
 function setCaption(type) { S.caption.text = phaseName(env.t) + '  -  ' + WEATHER_NAMES[type || env.wType]; S.caption.t = 0; }
 
 // ------------------------------------------------------------------ frame
+// Where to draw the hero between ticks. During play we draw where the next tick will put it
+// (the physics are deterministic until the next tap, and a tap ticks immediately), so what you
+// see is the live state rather than one tick in the past.
+function heroRenderY() {
+  const a = S.alpha;
+  if (S.mode === 'play') {
+    if (a < 0) return lerp(S.py, S.y, 1 + a);
+    const vNext = S.vy < MAX_V ? S.vy + GRAV : S.vy;
+    return S.y + Math.min(vNext, BASEY - (S.y + R)) * a;
+  }
+  return lerp(S.py, S.y, clamp(a, 0, 1));
+}
 function update(dt) {
   S.time += dt;
   S.acc += dt;
@@ -238,7 +266,8 @@ function update(dt) {
   const scroll = (S.scrollTicks + (moving ? S.alpha : 0)) * PIPE_V;
   S.scroll = scroll;
   env.update(dt, scroll);
-  const ry = lerp(S.py, S.y, S.alpha);
+  S.ryOff *= Math.exp(-dt * 30);
+  const ry = heroRenderY() + S.ryOff;
   hero.update(dt, PX, ry, S.vy * 30, env, scroll, S.mode);
   sfx.update(dt, env, { mode: S.mode, vy: S.vy * 30 });
   S.shake *= Math.exp(-dt * 7); S.white *= Math.exp(-dt * 6); S.pop *= Math.exp(-dt * 8);
@@ -258,7 +287,7 @@ function render() {
   env.drawBack(pctx);
   fgx.clearRect(0, 0, pw, ph);
   for (const p of S.pipes) {
-    const x = lerp(p.px, p.x, S.mode === 'play' ? a : 0);
+    const x = S.mode === 'play' ? p.x - PIPE_V * a : p.x;
     const xp = Math.round(x * k);
     if (xp > pw + 4 || xp + env.capW < -4) continue;
     env.drawPillar(fgx, xp, Math.round(p.gap * k), Math.round((p.gap + GAP) * k), p.seed);
@@ -433,12 +462,25 @@ function drawSoundMenu() {
 }
 
 let last = performance.now();
-// cap rendering at ~60 fps: 90/120 Hz phone screens would otherwise draw every frame twice
-const MIN_FRAME = 1000 / 61;
+// Frame pacing: measure the screen's refresh interval, then render every frame on 60/90 Hz
+// screens and every other frame on 120/144 Hz screens, so frames are evenly spaced (no judder).
 let perfAcc = 0, perfN = 0, perfSlow = 0, perfT = 0;
+let rafPrev = 0, rafIntervals = [], frameDiv = 1, frameCount = 0, refreshMs = 16.7;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (now - last < MIN_FRAME - 1.5) return;
+  if (rafPrev) {
+    const iv = now - rafPrev;
+    if (rafIntervals.length < 90 && iv > 4 && iv < 40) {
+      rafIntervals.push(iv);
+      if (rafIntervals.length === 90) {
+        const sorted = rafIntervals.slice().sort((x, y) => x - y);
+        refreshMs = sorted[45];
+        frameDiv = refreshMs < 9.5 ? 2 : 1;
+      }
+    }
+  }
+  rafPrev = now;
+  if (++frameCount % frameDiv) return;
   const raw = now - last;
   const dt = Math.min(0.05, Math.max(0, raw / 1000));
   last = now;
@@ -447,11 +489,12 @@ function frame(now) {
   render();
   // adaptive quality: if the work per frame or the frame interval stays long, step resolution down
   perfAcc += performance.now() - t0; perfN++;
-  if (raw > 24 && raw < 200) perfSlow++;
+  const budget = refreshMs * frameDiv;
+  if (raw > budget * 1.45 && raw < 200) perfSlow++;
   perfT += raw;
   if (perfT > 2500) {
     const busy = perfAcc / perfN, slowFrac = perfSlow / perfN;
-    if (qLevel < QUALITY.length - 1 && (busy > 12 || slowFrac > 0.25) && !document.hidden) { qLevel++; resize(); }
+    if (qLevel < QUALITY.length - 1 && (busy > budget * 0.7 || slowFrac > 0.2) && !document.hidden) { qLevel++; resize(); }
     perfAcc = perfN = perfSlow = perfT = 0;
   }
 }

@@ -10,6 +10,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.WebSettings;
+import android.media.AudioManager;
 import android.webkit.WebView;
 
 /** Full-screen, portrait WebView host for the Aerial web game (bundled in assets/www). */
@@ -35,6 +36,7 @@ public class MainActivity extends Activity {
         web.setHorizontalScrollBarEnabled(false);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(web);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC); // volume keys control game audio
         hideSystemBars();
         web.loadUrl("file:///android_asset/www/index.html");
     }

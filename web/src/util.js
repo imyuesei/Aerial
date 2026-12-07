@@ -17,9 +17,21 @@ function hexc(h) {
 function mixc(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
 function mulc(a, b) { return [a[0] * b[0] / 255, a[1] * b[1] / 255, a[2] * b[2] / 255]; }
 function scalec(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+// colour strings are memoized: building a new string for every fill every frame creates
+// megabytes of garbage per second, and the resulting GC pauses show up as stutter on phones
+const CSS_CACHE = [];
 function css(c, a) {
   const r = clamp(c[0] | 0, 0, 255), g = clamp(c[1] | 0, 0, 255), b = clamp(c[2] | 0, 0, 255);
-  return a === undefined ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`;
+  const ai = a === undefined ? 256 : clamp(Math.round(a * 255), 0, 255);
+  const m = CSS_CACHE[ai] || (CSS_CACHE[ai] = new Map());
+  const key = (r << 16) | (g << 8) | b;
+  let str = m.get(key);
+  if (str === undefined) {
+    if (m.size > 4096) m.clear();
+    str = ai === 256 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${(ai / 255).toFixed(3)})`;
+    m.set(key, str);
+  }
+  return str;
 }
 const ease = {
   inOut: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
