@@ -82,7 +82,12 @@ class Env {
         const r = h * (0.35 + rng() * 0.45) * (1 - Math.abs(j / (n - 1) - 0.5) * 0.7);
         circles.push([cx, h - r * 0.9 - 1, r]);
       }
-      this.cloudShapes.push({ w, h, circles });
+      // size the sprite to the circles' real extent (plus a pixel of margin) so no puff gets clipped
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y, r] of circles) { x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r); }
+      const sx = 1 - Math.floor(x0), sy = 1 - Math.floor(y0);
+      for (const c of circles) { c[0] += sx; c[1] += sy; }
+      this.cloudShapes.push({ w: Math.ceil(x1 + sx) + 1, h: Math.ceil(y1 + sy) + 1, circles });
     }
     this.clouds = [];
     for (let i = 0; i < 18; i++) this.clouds.push({ x: rand(-0.2, 1.2), y: rand(0.04, 0.42), s: i % 10, depth: i % 3 === 0 ? 0 : 1, sp: rand(0.6, 1.4), a: 0, vis: i });
@@ -182,7 +187,7 @@ class Env {
         fc.fillStyle = g; fc.fillRect(x + ox - r, y - r, r * 2, r * 2);
       }
     }
-    this.cloudSprites = this.cloudShapes.map((s) => makeCanvas(s.w, s.h + 2));
+    this.cloudSprites = this.cloudShapes.map((s) => makeCanvas(s.w, s.h));
     this.renderClouds();
     this.renderFog();
     // scenery sprites

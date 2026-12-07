@@ -266,7 +266,7 @@ class Hero {
     this.recent = [];
     this.time = 0; this.x = 0; this.y = 0; this.J = null; this.scrollNow = 0;
     this.scarf = [];
-    for (let i = 0; i < 11; i++) this.scarf.push({ x: 0, y: 0, px: 0, py: 0 });
+    for (let i = 0; i < 8; i++) this.scarf.push({ x: 0, y: 0, px: 0, py: 0 });
     this.scarfInit = false;
     this.parts = []; this.rings = []; this.trail = []; this.ghosts = [];
     this.ghostT = 0; this.wantGhost = false;
@@ -638,7 +638,7 @@ class Hero {
     };
     // scarf (behind everything)
     const sc = this.scarf;
-    for (let i = 1; i < sc.length; i++) line([sc[i - 1].x, sc[i - 1].y], [sc[i].x, sc[i].y], i < 6 ? 2 : 1, i < 6 ? 2 : 1, 3);
+    for (let i = 1; i < sc.length; i++) line([sc[i - 1].x, sc[i - 1].y], [sc[i].x, sc[i].y], i < 5 ? 2 : 1, i < 5 ? 2 : 1, 3);
     // far limbs
     line(J.sh, J.elF, 2, 2, 2); line(J.elF, J.haF, 2, 1, 2);
     line(J.hip, J.knF, 2, 2, 2); line(J.knF, J.ftF, 2, 2, 2);

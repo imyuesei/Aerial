@@ -12,12 +12,18 @@ android {
         versionName System.getenv('VERSION_NAME') ?: '1.0'
     }
 
+    // The release key is never stored in the repository: CI decodes it from the repository
+    // secrets SIGNING_KEYSTORE / SIGNING_PASSWORD and passes the file path in SIGNING_STORE_FILE.
     signingConfigs {
         release {
-            storeFile file('../aerial-release.keystore')
-            storePassword 'aerial-game-2026'
-            keyAlias 'aerial'
-            keyPassword 'aerial-game-2026'
+            def ks = System.getenv('SIGNING_STORE_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storeType 'pkcs12'
+                storePassword System.getenv('SIGNING_PASSWORD')
+                keyAlias 'aerial'
+                keyPassword System.getenv('SIGNING_PASSWORD')
+            }
         }
     }
 

@@ -37,6 +37,7 @@ public final class Sound implements Synth.Ticker {
     private double nextNote = 0, lastStumble = -9;
     private float birdT = 2, owlT = 15, dropAcc = 0, chimeT = 4, t = 0, ctlAcc = 0;
     private final float vol = 2.2f;
+    static final float OUT_LEVEL = 0.2f;
     private boolean muted;
 
     private static final class Loop { Synth.Biquad f; Synth.Gain g; }
@@ -62,7 +63,11 @@ public final class Sound implements Synth.Ticker {
         Synth.Gain makeup = C.gain(1.35f);
         Synth.Comp lim = C.comp(-3, 0, 20, 0.001f, 0.12f, false);
         master.to(hp).to(body).to(pres).to(comp).to(makeup).to(lim);
-        C.out = lim;
+        // overall output level: the mix above is loud and dense, so trim it well below full scale so
+        // even the lowest phone volume step is comfortable (about -14 dB)
+        Synth.Gain trim = C.gain(OUT_LEVEL);
+        lim.to(trim);
+        C.out = trim;
         // reverb
         verb = C.reverb(0.78f, 0.3f, 0.45f);
         verb.to(C.gain(0.55f)).to(master);

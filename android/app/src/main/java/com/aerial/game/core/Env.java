@@ -190,7 +190,12 @@ public final class Env {
                 float r = ch * (0.35f + rng.next() * 0.45f) * (1 - abs(j / (float) (n - 1) - 0.5f) * 0.7f);
                 circ[j] = new float[]{cx, ch - r * 0.9f - 1, r};
             }
-            cloudShapes[i] = circ; cloudSize[i] = new int[]{cw, ch};
+            // size the sprite to the circles' real extent (plus a pixel of margin) so no puff gets clipped
+            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+            for (float[] q : circ) { x0 = Math.min(x0, q[0] - q[2]); x1 = Math.max(x1, q[0] + q[2]); y0 = Math.min(y0, q[1] - q[2]); y1 = Math.max(y1, q[1] + q[2]); }
+            float sx = 1 - (float) Math.floor(x0), sy = 1 - (float) Math.floor(y0);
+            for (float[] q : circ) { q[0] += sx; q[1] += sy; }
+            cloudShapes[i] = circ; cloudSize[i] = new int[]{(int) Math.ceil(x1 + sx) + 1, (int) Math.ceil(y1 + sy) + 1};
         }
         clouds = new float[18][];
         for (int i = 0; i < 18; i++) clouds[i] = new float[]{rand(-0.2f, 1.2f), rand(0.04f, 0.42f), i % 10, i % 3 == 0 ? 0 : 1, rand(0.6f, 1.4f), 0, i};
@@ -247,7 +252,7 @@ public final class Env {
             for (int ox = -256; ox <= 256; ox += 256) fogBase.radial(x + ox, y, r, 0xffffff, 0.32f);
         }
         cloudSprites = new Pix[cloudShapes.length];
-        for (int i = 0; i < cloudShapes.length; i++) cloudSprites[i] = new Pix(cloudSize[i][0], cloudSize[i][1] + 2);
+        for (int i = 0; i < cloudShapes.length; i++) cloudSprites[i] = new Pix(cloudSize[i][0], cloudSize[i][1]);
         renderClouds();
         renderFog();
         buildPillarSprites();

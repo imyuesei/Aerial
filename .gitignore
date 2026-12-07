@@ -5,3 +5,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+SIGNING-SECRETS.txt
+*.p12
+*.jks
+*.keystore

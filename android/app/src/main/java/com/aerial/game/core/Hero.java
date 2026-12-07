@@ -376,7 +376,7 @@ public final class Hero {
     final HashMap<String, float[]> J = new HashMap<>();
     float jSx = 1, jRot = 0;
     boolean hasJ = false;
-    private final float[][] scarf = new float[11][4]; // x, y, px, py
+    private final float[][] scarf = new float[8][4]; // x, y, px, py
     private boolean scarfInit = false, scarfShift = false;
     private float scarfAcc = 0; private final float[] scarfAnchor = new float[2];
     // particles: {wx, y, vx, vy, life, max, size, color}
@@ -792,7 +792,7 @@ public final class Hero {
         int ox = (int) Math.floor(x * k), oy = (int) Math.floor(y * k);
         rk = k; rfx = x * k - ox; rfy = y * k - oy;
         for (int i = 1; i < scarf.length; i++) {
-            int wdt = i < 6 ? 2 : 1;
+            int wdt = i < 5 ? 2 : 1;
             line(new float[]{scarf[i - 1][0], scarf[i - 1][1]}, new float[]{scarf[i][0], scarf[i][1]}, wdt, wdt, 3);
         }
         line(J.get("sh"), J.get("elF"), 2, 2, 2); line(J.get("elF"), J.get("haF"), 2, 1, 2);
