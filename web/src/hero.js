@@ -535,31 +535,37 @@ class Hero {
     return out;
   }
 
+  // The scarf is a verlet rope. Verlet with per-step damping only behaves the same at a fixed
+  // step, so it always advances in 1/60 s sub-steps (the rate it was tuned at on desktop),
+  // whatever the phone's frame rate or frame drops; the neck anchor is interpolated per sub-step.
   updateScarf(dt, env, mode) {
     const J = this.J, sc = this.scarf, L = 2.7;
     const anchor = J.neck;
     if (!this.scarfInit) {
       sc.forEach((p, i) => { p.x = p.px = anchor[0] - i * L; p.y = p.py = anchor[1]; });
-      this.scarfInit = true;
-    }
-    const moving = mode === 'dead' ? 0.2 : 1;
-    const step = Math.min(dt, 1 / 30);
-    const wind = env.w.wind * env.windDir;
-    for (let i = 1; i < sc.length; i++) {
-      const p = sc[i];
-      const vx = (p.x - p.px) * 0.93, vy = (p.y - p.py) * 0.93;
-      p.px = p.x; p.py = p.y;
-      const ax = -900 * moving + wind * 650 + Math.sin(this.time * 9 + i * 0.7) * 240 * (1 + env.gust);
-      const ay = 240 + Math.cos(this.time * 7 + i * 0.9) * 240;
-      p.x += vx + ax * step * step; p.y += vy + ay * step * step;
+      this.scarfInit = true; this.scarfAcc = 0; this.scarfAnchor = [anchor[0], anchor[1]];
     }
     if (this.scarfShift) {
       this.scarfShift = false;
       const dx = anchor[0] - sc[0].x, dy = anchor[1] - sc[0].y;
       for (const p of sc) { p.x += dx; p.px += dx; p.y += dy; p.py += dy; }
+      this.scarfAnchor[0] = anchor[0]; this.scarfAnchor[1] = anchor[1];
     }
+    const SS = 1 / 60;
+    this.scarfAcc = Math.min(this.scarfAcc + dt, SS * 6);
+    const n = Math.floor(this.scarfAcc / SS);
+    const ax0 = this.scarfAnchor[0], ay0 = this.scarfAnchor[1];
+    for (let s = 1; s <= n; s++) {
+      const f = s / n;
+      this.scarfStep(SS, ax0 + (anchor[0] - ax0) * f, ay0 + (anchor[1] - ay0) * f, env, mode, this.time - (n - s) * SS);
+    }
+    if (n > 0) { this.scarfAcc -= n * SS; this.scarfAnchor[0] = anchor[0]; this.scarfAnchor[1] = anchor[1]; }
+    // the root always follows the neck exactly, even between sub-steps
     sc[0].x = anchor[0]; sc[0].y = anchor[1];
-    for (let it = 0; it < 4; it++) {
+  }
+  scarfConstrain(iters) {
+    const sc = this.scarf, L = 2.7;
+    for (let it = 0; it < iters; it++) {
       for (let i = 1; i < sc.length; i++) {
         const a = sc[i - 1], b = sc[i];
         const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-4;
@@ -567,8 +573,23 @@ class Hero {
         if (i === 1) { b.x -= dx * diff; b.y -= dy * diff; }
         else { a.x += dx * diff * 0.5; a.y += dy * diff * 0.5; b.x -= dx * diff * 0.5; b.y -= dy * diff * 0.5; }
       }
-      sc[0].x = anchor[0]; sc[0].y = anchor[1];
     }
+  }
+  scarfStep(step, axp, ayp, env, mode, time) {
+    const sc = this.scarf;
+    const moving = mode === 'dead' ? 0.2 : 1;
+    const wind = env.w.wind * env.windDir;
+    for (let i = 1; i < sc.length; i++) {
+      const p = sc[i];
+      const vx = (p.x - p.px) * 0.93, vy = (p.y - p.py) * 0.93;
+      p.px = p.x; p.py = p.y;
+      const ax = -900 * moving + wind * 650 + Math.sin(time * 9 + i * 0.7) * 240 * (1 + env.gust);
+      const ay = 240 + Math.cos(time * 7 + i * 0.9) * 240;
+      p.x += vx + ax * step * step; p.y += vy + ay * step * step;
+    }
+    sc[0].x = axp; sc[0].y = ayp;
+    this.scarfConstrain(4);
+    sc[0].x = axp; sc[0].y = ayp;
   }
 
   updateFx(dt, env, mode) {

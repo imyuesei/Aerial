@@ -3,7 +3,7 @@ name: Build Aerial APK
 on:
   push:
     branches: ['claude/upbeat-carson-bnlv39', 'main']
-    paths: ['web/**', 'android/**', '.github/workflows/android.yml']
+    paths: ['web/**', 'android/**', '.github/workflows/android.yml', '.github/scripts/**']
   workflow_dispatch:
 
 permissions:
@@ -33,6 +33,10 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
       - name: Rename
         run: cp android/app/build/outputs/apk/release/app-release.apk Aerial.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: Aerial.apk
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -42,3 +46,39 @@ jobs:
           files: Aerial.apk
           body: |
             Aerial for Android. Download **Aerial.apk** below, open it on your phone and allow "install unknown apps" if asked.
+
+  device-test:
+    # run the APK on a real Android system image (emulator) and publish diagnostics
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash .github/scripts/device-test.sh
+      - name: Publish diagnostics
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: diagnostics
+          name: Device test diagnostics
+          prerelease: true
+          make_latest: false
+          files: diag/*
+          body: Automated emulator run of the latest build (logs, screenshots, recording). Not an app release.

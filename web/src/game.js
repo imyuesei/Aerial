@@ -12,7 +12,7 @@ const PIPE_V = 4, GRAV = 1, FLAP_V = -9, MAX_V = 10, R = 11.5;
 const R_BRUSH = R + 6; // outer 'balance' zone: touching it only makes the hero wobble (visual)
 
 const cv = document.getElementById('game');
-const ctx = cv.getContext('2d', { alpha: false, desynchronized: true });
+const ctx = cv.getContext('2d', { alpha: false });
 const pc = makeCanvas(1, 1), pctx = pc.getContext('2d');
 const fg = makeCanvas(1, 1), fgx = fg.getContext('2d');
 const mask = makeCanvas(1, 1), mx = mask.getContext('2d');

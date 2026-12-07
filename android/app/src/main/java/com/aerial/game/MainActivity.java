@@ -12,6 +12,9 @@ import android.view.WindowManager;
 import android.webkit.WebSettings;
 import android.media.AudioManager;
 import android.webkit.WebView;
+import android.webkit.WebChromeClient;
+import android.webkit.ConsoleMessage;
+import android.util.Log;
 
 /** Full-screen, portrait WebView host for the Aerial web game (bundled in assets/www). */
 public class MainActivity extends Activity {
@@ -35,6 +38,14 @@ public class MainActivity extends Activity {
         web.setVerticalScrollBarEnabled(false);
         web.setHorizontalScrollBarEnabled(false);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // forward the game's console (diagnostics, errors) to logcat under the tag AerialJS
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                Log.i("AerialJS", m.message() + "  (" + m.sourceId() + ":" + m.lineNumber() + ")");
+                return true;
+            }
+        });
         setContentView(web);
         setVolumeControlStream(AudioManager.STREAM_MUSIC); // volume keys control game audio
         hideSystemBars();

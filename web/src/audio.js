@@ -46,6 +46,7 @@ class Sound {
     const comp = C.createDynamicsCompressor();
     comp.threshold.value = -16; comp.ratio.value = 3.5; comp.attack.value = 0.01; comp.release.value = 0.25;
     this.master.connect(comp); comp.connect(C.destination);
+    this.analyser = C.createAnalyser(); this.analyser.fftSize = 1024; comp.connect(this.analyser); // signal meter for diagnostics
     // reverb
     this.verb = C.createConvolver(); this.verb.buffer = this.impulse(2.6, 2.8);
     const vOut = C.createGain(); vOut.gain.value = 0.55; this.verb.connect(vOut); vOut.connect(this.master);
