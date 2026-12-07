@@ -43,7 +43,7 @@ const S = {
   pipes: [], score: 0, best: loadBest(), newBest: false,
   scrollTicks: 0, acc: 0, alpha: 0, time: 0,
   landed: false, panelT: 0, shake: 0, white: 0, pop: 0, fade: 1,
-  caption: { text: '', t: 99 }, lastPhase: '', muted: false, help: true,
+  muted: false, help: true,
   paused: false, menuOpen: false, ryOff: 0, ui: { sound: null, rows: [], score: null },
 };
 
@@ -235,14 +235,9 @@ document.addEventListener('visibilitychange', () => {
   else { if (!S.paused) sfx.resume(); last = performance.now(); }
 });
 
-// hooks for the Android wrapper (app sent to background / brought back)
-window.appPause = () => { if (S.mode === 'play') S.paused = true; sfx.suspend(); };
-window.appResume = () => { if (!S.paused) sfx.resume(); last = performance.now(); };
 // the review keys only make sense with a keyboard
 S.help = !!(window.matchMedia && window.matchMedia('(any-pointer: fine)').matches);
 env.onThunder = (dist) => { sfx.thunder(dist); if (dist < 0.35) S.shake = Math.max(S.shake, 0.35); };
-env.onWeather = (type) => setCaption(type);
-function setCaption(type) { S.caption.text = phaseName(env.t) + '  -  ' + WEATHER_NAMES[type || env.wType]; S.caption.t = 0; }
 
 // ------------------------------------------------------------------ frame
 // Where to draw the hero between ticks. During play we draw where the next tick will put it
@@ -277,9 +272,6 @@ function update(dt) {
   sfx.update(dt, env, { mode: S.mode, vy: S.vy * 30 });
   S.shake *= Math.exp(-dt * 7); S.white *= Math.exp(-dt * 6); S.pop *= Math.exp(-dt * 8);
   if (S.landed) S.panelT += dt;
-  S.caption.t += dt;
-  const ph_ = phaseName(env.t);
-  if (ph_ !== S.lastPhase) { if (S.lastPhase) setCaption(); S.lastPhase = ph_; }
   if (S.mode !== 'title') S.fade = Math.max(0, S.fade - dt * 2.5); else S.fade = Math.min(1, S.fade + dt * 2);
 }
 
@@ -513,6 +505,4 @@ function frame(now) {
     perfAcc = perfN = perfSlow = perfT = 0;
   }
 }
-setCaption('calm');
-S.lastPhase = phaseName(env.t);
 requestAnimationFrame(frame);

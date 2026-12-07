@@ -3,7 +3,7 @@ name: Build Aerial APK
 on:
   push:
     branches: ['claude/upbeat-carson-bnlv39', 'main']
-    paths: ['web/**', 'android/**', '.github/workflows/android.yml', '.github/scripts/**']
+    paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/**']
   workflow_dispatch:
 
 permissions:
@@ -24,10 +24,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Bundle the web game into the app
-        run: |
-          mkdir -p android/app/src/main/assets/www
-          cp -r web/* android/app/src/main/assets/www/
       - name: Build signed release APK
         working-directory: android
         run: gradle assembleRelease --no-daemon --stacktrace
@@ -48,7 +44,7 @@ jobs:
             Aerial for Android. Download **Aerial.apk** below, open it on your phone and allow "install unknown apps" if asked.
 
   device-test:
-    # run the APK on a real Android system image (emulator) and publish diagnostics
+    # smoke test: run the APK on an Android system image (emulator), fail on a crash, publish screenshots
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -81,4 +77,4 @@ jobs:
           prerelease: true
           make_latest: false
           files: diag/*
-          body: Automated emulator run of the latest build (logs, screenshots, recording). Not an app release.
+          body: Automated emulator run of the latest build (crash log, screenshots, recording). Not an app release.

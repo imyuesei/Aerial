@@ -1,96 +1,74 @@
 package com.aerial.game;
 
 import android.app.Activity;
-import android.graphics.Color;
+import android.content.SharedPreferences;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.webkit.WebSettings;
-import android.media.AudioManager;
-import android.webkit.WebView;
-import android.webkit.WebChromeClient;
-import android.webkit.ConsoleMessage;
-import android.util.Log;
 
-/** Full-screen, portrait WebView host for the Aerial web game (bundled in assets/www). */
+import com.aerial.game.core.Game;
+
+/** Native host: a full-screen game surface plus the audio stream. No web view. */
 public class MainActivity extends Activity {
-    private WebView web;
+    private GameView view;
+    private AudioOut audio;
+    private Game game;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
         Window w = getWindow();
-        w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (Build.VERSION.SDK_INT >= 28) {
-            w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        }
-        web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(5, 6, 26));
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);          // best score + sound settings
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(true);
-        web.setVerticalScrollBarEnabled(false);
-        web.setHorizontalScrollBarEnabled(false);
-        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        // forward the game's console (diagnostics, errors) to logcat under the tag AerialJS
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage m) {
-                Log.i("AerialJS", m.message() + "  (" + m.sourceId() + ":" + m.lineNumber() + ")");
-                return true;
-            }
-        });
-        setContentView(web);
-        setVolumeControlStream(AudioManager.STREAM_MUSIC); // volume keys control game audio
-        hideSystemBars();
-        web.loadUrl("file:///android_asset/www/index.html");
+        w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+
+        final SharedPreferences prefs = getSharedPreferences("aerial", MODE_PRIVATE);
+        game = new Game(new Game.Store() {
+            @Override public int getInt(String key, int def) { return prefs.getInt(key, def); }
+            @Override public void putInt(String key, int v) { prefs.edit().putInt(key, v).apply(); }
+        }, AudioOut.nativeRate(this));
+        view = new GameView(this, game);
+        setContentView(view);
+        audio = new AudioOut(this, game.sfx.S);
+        immersive();
     }
 
-    private void hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController c = getWindow().getInsetsController();
-            if (c != null) {
-                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+    @SuppressWarnings("deprecation")
+    private void immersive() {
+        view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        }
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideSystemBars();
+        if (hasFocus) immersive();
     }
 
-    @Override
-    protected void onPause() {
-        // pause the run and silence audio when the app goes to the background
-        if (web != null) { web.evaluateJavascript("window.appPause && appPause()", null); web.onPause(); }
+    @Override protected void onResume() {
+        super.onResume();
+        view.onResume();
+        audio.start();
+    }
+
+    @Override protected void onPause() {
+        view.onPause();
+        audio.stop();
         super.onPause();
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (web != null) { web.onResume(); web.evaluateJavascript("window.appResume && appResume()", null); }
-        hideSystemBars();
+    @Override protected void onDestroy() {
+        view.onDestroy();
+        super.onDestroy();
     }
 
-    @Override
-    protected void onDestroy() {
-        if (web != null) web.destroy();
-        super.onDestroy();
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        // pause / resume a running game, close the menu; otherwise leave
+        boolean handled = game.mode == Game.PLAY || game.paused;
+        if (handled) view.runOnGame(game::back);
+        else super.onBackPressed();
     }
 }

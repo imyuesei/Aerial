@@ -67,7 +67,6 @@ class Sound {
     }
     out.connect(C.destination);
     comp = out;
-    this.analyser = C.createAnalyser(); this.analyser.fftSize = 1024; comp.connect(this.analyser); // signal meter for diagnostics
     // reverb
     this.verb = C.createConvolver(); this.verb.buffer = this.impulse(2.6, 2.8);
     const vOut = C.createGain(); vOut.gain.value = 0.55; this.verb.connect(vOut); vOut.connect(this.master);
@@ -448,7 +447,7 @@ class Sound {
     for (let i = 0; i < 3; i++) this.bell(t + 0.1 + i * 0.08, mtof(M.scale[i * 2 % 5] + 12), 0.04, this.sfxBus, 1.5);
   }
   // called on completed gestures: creates/resumes the context and plays a silent sample,
-  // which is what actually unlocks audio output on mobile browsers and Android WebView
+  // which is what actually unlocks audio output on mobile browsers
   unlock() {
     this.init();
     const C = this.C;

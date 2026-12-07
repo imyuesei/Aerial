@@ -14,7 +14,6 @@ const WEATHER = {
   mist:  { cloud: 0.42, rain: 0, snow: 0, wind: 0.05, storm: 0, fog: 0.9 },
 };
 const WEATHER_ORDER = ['calm', 'windy', 'rain', 'storm', 'snow', 'mist'];
-const WEATHER_NAMES = { calm: 'CALM', windy: 'WINDY', rain: 'RAIN', storm: 'THUNDERSTORM', snow: 'SNOW', mist: 'MIST' };
 const NEXT_W = {
   calm: { windy: 3, rain: 3, snow: 2, mist: 2 },
   windy: { calm: 2, rain: 3, storm: 2, snow: 2 },
@@ -42,12 +41,6 @@ function paletteAt(t) {
   for (const k in a) o[k] = Array.isArray(a[k]) ? mixc(a[k], b[k], f) : lerp(a[k], b[k], f);
   return o;
 }
-function phaseName(t) {
-  if (t < 0.22 || t >= 0.8) return 'NIGHT';
-  if (t < 0.34) return 'DAWN';
-  if (t < 0.67) return 'DAY';
-  return 'DUSK';
-}
 
 const LAYER_DEFS = [
   { id: 'summit', f: 0.015, fog: 0.8, period: 3000, seed: 11, type: 'summit', snow: 0.5 },
@@ -73,7 +66,7 @@ class Env {
     this.gust = 0; this.gustTarget = 0; this.gustT = 0;
     this.snowCover = 0; this.rainMem = 0; this.rainbow = 0; this.aurora = 0;
     this.flash = 0; this.bolts = []; this.boltT = rand(2, 5);
-    this.onThunder = null; this.onWeather = null;
+    this.onThunder = null;
     this.scroll = 0; this.lastScroll = 0;
     this.layers = LAYER_DEFS.map((d) => this.makeLayer(d));
     this.rain = []; this.snow = []; this.leaves = []; this.streaks = []; this.splashes = [];
@@ -436,7 +429,6 @@ class Env {
     Object.assign(this.wt, WEATHER[type]);
     this.wTimer = rand(28, 46);
     if (type === 'windy' || type === 'storm') this.windDir = chance(0.75) ? -1 : 1;
-    if (this.onWeather) this.onWeather(type);
   }
   nextWeather() { this.setWeather(weightedPick(NEXT_W[this.wType])); }
 
