@@ -21,7 +21,8 @@ const env = new Env();
 const hero = new Hero();
 const sfx = new Sound();
 
-let DW, DH, pw, ph, ps, k, D, WW, PX = 70;
+let DW, DH, pw, ph, ps, k, D, WW, PX = 57, VX = 0, VW = 1;
+const blurCv = makeCanvas(1, 1), blurCtx = blurCv.getContext('2d');
 let vignette = null;
 
 function loadBest() { try { return +localStorage.getItem('aerial_best') || 0; } catch (e) { return 0; } }
@@ -41,13 +42,17 @@ function resize() {
   cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
   DW = cv.width; DH = cv.height;
+  // portrait play area (9:16) like the phone original; full width on narrow screens
+  VW = Math.min(DW, Math.round(DH * 9 / 16));
+  VX = Math.floor((DW - VW) / 2);
   ps = Math.max(1, Math.round(DH / 256));
-  ph = Math.ceil(DH / ps); pw = Math.ceil(DW / ps);
+  ph = Math.ceil(DH / ps); pw = Math.ceil(VW / ps);
   k = ph / 512; D = k * ps; WW = pw / k;
-  PX = clamp(WW * 0.27, 60, 250);
+  PX = clamp(WW * 0.2, 50, 250);
+  blurCv.width = Math.max(4, Math.round(pw / 6)); blurCv.height = Math.max(4, Math.round(ph / 6));
   for (const c of [pc, fg, mask, fx]) { c.width = pw; c.height = ph; }
   env.resize(pw, ph, k);
-  vignette = ctx.createRadialGradient(DW / 2, DH / 2, Math.min(DW, DH) * 0.3, DW / 2, DH / 2, Math.hypot(DW, DH) * 0.6);
+  vignette = ctx.createRadialGradient(VX + VW / 2, DH / 2, Math.min(VW, DH) * 0.35, VX + VW / 2, DH / 2, Math.hypot(VW, DH) * 0.62);
   vignette.addColorStop(0, 'rgba(8,4,24,0)'); vignette.addColorStop(1, 'rgba(8,4,24,0.55)');
 }
 window.addEventListener('resize', resize);
@@ -201,15 +206,26 @@ function render() {
   fgx.globalCompositeOperation = 'source-over';
   pctx.drawImage(fg, 0, 0);
   env.drawEmissive(pctx);
+  if (VW < DW) { blurCtx.imageSmoothingEnabled = true; blurCtx.drawImage(pc, 0, 0, blurCv.width, blurCv.height); }
+  hero.drawPixel(pctx, k, scroll, env);
   // --- display
   const sh = S.shake * 6 * ps;
-  const ox = Math.round(rand(-sh, sh)), oy = Math.round(rand(-sh, sh));
+  const ox = VX + Math.round(rand(-sh, sh)), oy = Math.round(rand(-sh, sh));
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#05061a'; ctx.fillRect(0, 0, DW, DH);
+  if (VW < DW) {
+    // side panels: a soft, dim echo of the live scene
+    ctx.imageSmoothingEnabled = true;
+    const sw = DW, shh = sw * blurCv.height / blurCv.width;
+    ctx.drawImage(blurCv, 0, (DH - shh) / 2, sw, shh);
+    ctx.fillStyle = 'rgba(6,4,22,0.62)'; ctx.fillRect(0, 0, DW, DH);
+  }
+  ctx.save();
+  ctx.beginPath(); ctx.rect(VX, 0, VW, DH); ctx.clip();
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, DW, DH);
   ctx.drawImage(pc, ox, oy, pw * ps, ph * ps);
   env.drawGlows(ctx, ps, ox, oy, glowSprite);
-  hero.draw(ctx, D, ox, oy, scroll, env);
+  hero.drawBloom(ctx, D, ox, oy, env);
   fxx.clearRect(0, 0, pw, ph);
   env.drawFront(fxx);
   ctx.imageSmoothingEnabled = false;
@@ -219,6 +235,8 @@ function render() {
   if (env.w.storm > 0.05) { ctx.fillStyle = `rgba(6,6,20,${env.w.storm * 0.18})`; ctx.fillRect(0, 0, DW, DH); }
   if (S.white > 0.01) { ctx.fillStyle = `rgba(255,240,250,${S.white * 0.7})`; ctx.fillRect(0, 0, DW, DH); }
   drawUI();
+  ctx.restore();
+  if (VW < DW) { ctx.fillStyle = 'rgba(170,220,255,0.18)'; ctx.fillRect(VX - 2, 0, 2, DH); ctx.fillRect(VX + VW, 0, 2, DH); }
 }
 
 // largest integer text scale <= desired that keeps `str` within maxW pixels
@@ -226,10 +244,10 @@ function fit(str, desired, maxW) { return Math.max(1, Math.min(Math.round(desire
 
 function drawUI() {
   const u = ps; // one art pixel
-  const cx = DW / 2;
+  const cx = VX + VW / 2;
   // title
   if (S.fade > 0.01) {
-    const s = Math.max(2, fit('AERIAL', DH / 70, DW * 0.8));
+    const s = Math.max(2, fit('AERIAL', DH / 70, VW * 0.8));
     const ty = DH * 0.18 + Math.sin(S.time * 1.5) * u * 2;
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = S.fade * 0.35;
@@ -238,13 +256,13 @@ function drawUI() {
     ctx.globalAlpha = S.fade;
     drawText(ctx, 'AERIAL', cx, ty, s, '#f4fbff', 'center', 'rgba(40,20,80,0.6)');
     const msg = 'TAP  OR  SPACE  TO  FLY';
-    if (Math.sin(S.time * 4) > -0.3) drawText(ctx, msg, cx, DH * 0.72, fit(msg, s / 3, DW * 0.9), '#ffffff');
+    if (Math.sin(S.time * 4) > -0.3) drawText(ctx, msg, cx, DH * 0.72, fit(msg, s / 3, VW * 0.9), '#ffffff');
     ctx.globalAlpha = 1;
   }
-  if (S.mode === 'ready' && Math.sin(S.time * 4) > -0.3) drawText(ctx, 'TAP  TO  FLY', cx, DH * 0.7, fit('TAP  TO  FLY', DH / 210, DW * 0.9), '#ffffff');
+  if (S.mode === 'ready' && Math.sin(S.time * 4) > -0.3) drawText(ctx, 'TAP  TO  FLY', cx, DH * 0.7, fit('TAP  TO  FLY', DH / 210, VW * 0.9), '#ffffff');
   // score
   if (S.mode === 'play' || S.mode === 'dead') {
-    const s = Math.max(2, Math.round(Math.min(DH / 90, DW / 40) * (1 + S.pop * 0.25)));
+    const s = Math.max(2, Math.round(Math.min(DH / 90, VW / 40) * (1 + S.pop * 0.25)));
     const y = DH * 0.07 - S.pop * u * 3;
     ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.18 + S.pop * 0.4;
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) drawText(ctx, S.score, cx + dx * s * 0.6, y + dy * s * 0.6, s, '#8fe9ff', 'center', null);
@@ -254,7 +272,7 @@ function drawUI() {
   // game over panel, laid out on an 80 x 62 unit grid
   if (S.mode === 'dead' && S.landed) {
     const t = clamp(S.panelT / 0.4, 0, 1), e = ease.out3(t);
-    const s = Math.max(1, Math.floor(Math.min(DW * 0.88 / 80, DH * 0.55 / 62, DH / 120)));
+    const s = Math.max(1, Math.floor(Math.min(VW * 0.88 / 80, DH * 0.55 / 62, DH / 120)));
     const w = s * 80, h = s * 62;
     const x = Math.round(cx - w / 2), y = Math.round(DH * 0.22 + (1 - e) * DH * 0.1);
     ctx.globalAlpha = e;
@@ -269,26 +287,26 @@ function drawUI() {
     drawText(ctx, 'BEST', cx + s * 20, y + s * 35, s, '#a9c8ff');
     drawText(ctx, S.best, cx + s * 20, y + s * 45, s * 2, S.newBest ? '#ffe27a' : '#ffffff');
     const again = 'TAP TO FLY AGAIN';
-    if (S.panelT > 0.7 && Math.sin(S.time * 4) > -0.3) drawText(ctx, again, cx, y + h + s * 6, fit(again, s, DW * 0.9), '#ffffff');
+    if (S.panelT > 0.7 && Math.sin(S.time * 4) > -0.3) drawText(ctx, again, cx, y + h + s * 6, fit(again, s, VW * 0.9), '#ffffff');
     ctx.globalAlpha = 1;
   }
   // caption (time of day + weather)
   if (S.caption.t < 5 && S.caption.text) {
     const a = Math.min(1, S.caption.t * 2) * Math.min(1, (5 - S.caption.t) * 1.5);
     ctx.globalAlpha = a * 0.85;
-    const s = fit(S.caption.text, DH / 260, DW * 0.9);
-    drawText(ctx, S.caption.text, s * 8, DH - s * 16, s, '#e8f0ff', 'left');
+    const s = fit(S.caption.text, DH / 260, VW * 0.9);
+    drawText(ctx, S.caption.text, VX + s * 8, DH - s * 16, s, '#e8f0ff', 'left');
     ctx.globalAlpha = 1;
   }
   // review/debug help
   if (S.help && (S.mode === 'title' || S.mode === 'ready')) {
     const msg = '1-6 WEATHER   T TIME   M MUTE   H HIDE';
-    const s = fit(msg, DH / 300, DW * 0.92);
+    const s = fit(msg, DH / 300, VW * 0.92);
     ctx.globalAlpha = 0.7;
-    drawText(ctx, msg, DW - s * 6, s * 6, s, '#e8f0ff', 'right');
+    drawText(ctx, msg, VX + VW - s * 6, s * 6, s, '#e8f0ff', 'right');
     ctx.globalAlpha = 1;
   }
-  if (S.muted) { const s = Math.max(1, Math.round(DH / 300)); drawText(ctx, 'MUTED', s * 6, s * 6, s, '#ffb0c0', 'left'); }
+  if (S.muted) { const s = Math.max(1, Math.round(DH / 300)); drawText(ctx, 'MUTED', VX + s * 6, DH - s * 30, s, '#ffb0c0', 'left'); }
 }
 
 let last = performance.now();

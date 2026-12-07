@@ -4,7 +4,6 @@
 //  Procedural skeleton + random acrobatic moves. Purely cosmetic:
 //  the physics body is a fixed circle handled in game.js.
 // =====================================================================
-const HS = 1.4; // visual scale of the spirit (cosmetic only; hitbox is fixed)
 const POSE_KEYS = ['tb', 'hd', 'aNs', 'aNe', 'aFs', 'aFe', 'lNh', 'lNk', 'lFh', 'lFk', 'sx', 'sy', 'ear'];
 function mkPose(o) {
   return Object.assign({ tb: 0.1, hd: -0.05, aNs: 0.35, aNe: 0.5, aFs: -0.25, aFe: 0.6, lNh: 0.2, lNk: 0.4, lFh: -0.15, lFk: 0.6, sx: 1, sy: 1, ear: 0 }, o || {});
@@ -80,68 +79,98 @@ function weighted(list, avoid) {
   return list[0];
 }
 
+// ---- pixel sprite materials: [base, highlight, shade]
+const MAT = {
+  1: [hexc('#e6f6ff'), hexc('#ffffff'), hexc('#a6d3f0')], // body
+  2: [hexc('#8fbde3'), hexc('#a9d0ee'), hexc('#6893c4')], // far limbs
+  3: [hexc('#ff4f6d'), hexc('#ff9a8c'), hexc('#c42a57')], // scarf
+  4: [hexc('#c8ecff'), hexc('#f2fbff'), hexc('#95c7ea')], // near limbs
+  5: [hexc('#1a2348'), hexc('#1a2348'), hexc('#1a2348')], // eye
+  6: [hexc('#7fe8ff'), hexc('#b8f6ff'), hexc('#58c8f0')], // ear tips
+  7: [hexc('#eef9ff'), hexc('#ffffff'), hexc('#b4dbf4')], // head
+};
+const SEAM = hexc('#5d74b8');
+const OUTLINE = hexc('#1c1f4e');
+const SPR = 72, SC = 36; // sprite canvas size / centre (in art pixels)
+
 class Hero {
   constructor() {
     this.cur = mkPose(PO.float);
     this.tgt = mkPose();
+    this.bFrom = mkPose(); this.bRotFrom = 0; this.bT = 1; this.bDur = 1;
     this.rot = 0; this.rotVel = 0; this.sxVel = 0;
     this.move = null; this.mp = 0; this.moveRot0 = 0; this.moveSpeed = 1; this.moveSpin = 0;
     this.fall = FALLS[1]; this.fallT = 0; this.fallRot0 = 0; this.fallDir = 1;
     this.recent = [];
-    this.time = 0;
-    this.x = 0; this.y = 0; this.J = null;
+    this.time = 0; this.x = 0; this.y = 0; this.J = null; this.scrollNow = 0;
     this.scarf = [];
-    for (let i = 0; i < 13; i++) this.scarf.push({ x: 0, y: 0, px: 0, py: 0 });
+    for (let i = 0; i < 11; i++) this.scarf.push({ x: 0, y: 0, px: 0, py: 0 });
     this.scarfInit = false;
     this.parts = []; this.rings = []; this.trail = []; this.ghosts = [];
-    this.ghostT = 0;
+    this.ghostT = 0; this.wantGhost = false;
     this.dead = false; this.deadSpin = 0; this.landed = false;
     this.idleT = 2;
     this.glowCache = {};
+    this.spr = makeCanvas(SPR, SPR); this.sctx = this.spr.getContext('2d');
+    this.img = this.sctx.createImageData(SPR, SPR);
+    this.buf = new Uint8Array(SPR * SPR);
+    this.ghostPool = []; for (let i = 0; i < 8; i++) this.ghostPool.push(makeCanvas(SPR, SPR));
+    this.ghostIdx = 0;
   }
   reset() {
     this.dead = false; this.landed = false; this.move = null; this.rot = wrapAngle(this.rot);
     this.fall = FALLS[1]; this.trail.length = 0; this.ghosts.length = 0;
+    this.beginBlend(0.4);
   }
-
+  beginBlend(dur) {
+    for (const k of POSE_KEYS) this.bFrom[k] = this.cur[k];
+    this.bRotFrom = this.rot; this.bT = 0; this.bDur = dur;
+  }
   startMove(m) {
+    this.rot = wrapAngle(this.rot);
+    this.beginBlend(0.14);
     this.move = m; this.mp = 0;
     this.moveSpeed = rand(0.88, 1.15);
-    this.rot = wrapAngle(this.rot); this.moveRot0 = this.rot;
-    // mirror direction of symmetric moves sometimes for variety
+    this.moveRot0 = this.rot;
     this.moveSpin = m.spin;
     if ((m.n === 'aerial' || m.n === 'twistlayout') && chance(0.4)) this.moveSpin = -m.spin;
     this.recent.push(m.n); if (this.recent.length > 3) this.recent.shift();
   }
+  startFall() {
+    this.fall = weighted(FALLS, []);
+    this.fallT = 0; this.rot = wrapAngle(this.rot); this.fallRot0 = this.rot;
+    this.fallDir = chance(0.5) ? -1 : 1;
+    this.beginBlend(0.4);
+  }
   flap() {
     const m = weighted(MOVES, this.recent);
     this.startMove(m);
-    // flap burst: ring + air puff downward
-    this.rings.push({ x: this.x, y: this.y + 6, r: 4, life: 0, max: 0.35, wx: this.x + this.scrollNow });
-    for (let i = 0; i < 10; i++) {
+    this.rings.push({ wx: this.x + this.scrollNow, y: this.y + 5, r: 2, life: 0, max: 0.32 });
+    for (let i = 0; i < 9; i++) {
       const a = Math.PI * 0.5 + rand(-0.9, 0.9);
-      this.addPart(this.x + rand(-4, 4), this.y + 8, Math.cos(a) * rand(30, 90), Math.sin(a) * rand(40, 120), rand(0.3, 0.6), rand(0.8, 1.8), chance(0.5) ? [180, 240, 255] : [255, 255, 255]);
+      this.addPart(this.x + rand(-4, 4), this.y + 7, Math.cos(a) * rand(30, 90), Math.sin(a) * rand(40, 120), rand(0.3, 0.6), chance(0.3) ? 2 : 1, chance(0.5) ? [170, 236, 255] : [255, 255, 255]);
     }
     return m;
   }
   die() {
     this.dead = true; this.move = null;
+    this.rot = wrapAngle(this.rot); this.beginBlend(0.2);
     this.deadSpin = (chance(0.5) ? -1 : 1) * rand(9, 14);
-    for (let i = 0; i < 46; i++) {
-      const a = rand(0, TAU), s = rand(40, 260);
-      this.addPart(this.x, this.y, Math.cos(a) * s, Math.sin(a) * s, rand(0.4, 1.1), rand(1, 2.6), pick([[255, 255, 255], [160, 236, 255], [255, 120, 150], [255, 210, 160]]));
+    for (let i = 0; i < 40; i++) {
+      const a = rand(0, TAU), s = rand(40, 240);
+      this.addPart(this.x, this.y, Math.cos(a) * s, Math.sin(a) * s, rand(0.4, 1.1), chance(0.3) ? 2 : 1, pick([[255, 255, 255], [160, 236, 255], [255, 110, 140], [255, 210, 160]]));
     }
-    this.rings.push({ x: this.x, y: this.y, r: 6, life: 0, max: 0.5, big: true, wx: this.x + this.scrollNow });
+    this.rings.push({ wx: this.x + this.scrollNow, y: this.y, r: 3, life: 0, max: 0.5, big: true });
   }
   land() {
     this.landed = true;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 14; i++) {
       const a = -Math.PI * 0.5 + rand(-1.2, 1.2);
-      this.addPart(this.x, this.y + 10, Math.cos(a) * rand(30, 110), Math.sin(a) * rand(40, 120), rand(0.3, 0.7), rand(1, 2), [200, 180, 160]);
+      this.addPart(this.x, this.y + 9, Math.cos(a) * rand(30, 110), Math.sin(a) * rand(40, 120), rand(0.3, 0.7), 1, [205, 180, 160]);
     }
   }
   addPart(x, y, vx, vy, life, size, col) {
-    if (this.parts.length > 420) return;
+    if (this.parts.length > 360) return;
     this.parts.push({ wx: x + this.scrollNow, y, vx, vy, life: 0, max: life, size, col });
   }
 
@@ -168,39 +197,43 @@ class Hero {
       const f = ease.inOutSine(clamp((p - ks[i][0]) / (ks[i + 1][0] - ks[i][0] || 1), 0, 1));
       mixPose(PO[ks[i][1]], PO[ks[i + 1][1]], f, tgt);
       if (m.fn) m.fn(p, tgt);
-      if (m.sx) tgt.sx = m.sx(p);
-      const sp = p < 0.06 ? 0 : ease.out3((p - 0.06) / 0.94);
+      tgt.sx = m.sx ? m.sx(p) : 1;
+      const sp = p < 0.06 ? 0 : ease.inOut((p - 0.06) / 0.94);
       rotT = this.moveRot0 * (1 - smoothstep(p * 1.4)) + this.moveSpin * TAU * sp + (m.rotOff || 0) * Math.sin(Math.PI * Math.min(1, p * 1.1));
       cont = true;
       if (this.mp >= 1) {
         this.move = null;
-        this.startFall(mode);
+        if (mode === 'play') this.startFall(); else this.beginBlend(0.45);
       }
+    } else if (mode === 'title' || mode === 'ready') {
+      mixPose(PO.float, PO.star, 0.3 + 0.2 * Math.sin(this.time * 1.3), tgt);
+      tgt.aNs += Math.sin(this.time * 2.2) * 0.35; tgt.aFs += Math.sin(this.time * 2.2 + 1) * 0.35;
+      tgt.lNh += Math.sin(this.time * 1.7) * 0.2; tgt.lFh += Math.sin(this.time * 1.7 + 2) * 0.2;
+      tgt.sx = 1;
+      rotT = Math.sin(this.time * 1.1) * 0.12;
+      this.idleT -= dt;
+      if (this.idleT <= 0) { this.startMove(weighted(MOVES, this.recent)); this.idleT = rand(1.8, 3.4); }
     } else {
-      if (mode === 'title' || mode === 'ready') {
-        // idle hover with occasional flourishes
-        mixPose(PO.float, PO.star, 0.3 + 0.2 * Math.sin(this.time * 1.3), tgt);
-        tgt.aNs += Math.sin(this.time * 2.2) * 0.35; tgt.aFs += Math.sin(this.time * 2.2 + 1) * 0.35;
-        tgt.lNh += Math.sin(this.time * 1.7) * 0.2; tgt.lFh += Math.sin(this.time * 1.7 + 2) * 0.2;
-        rotT = Math.sin(this.time * 1.1) * 0.12;
-        this.idleT -= dt;
-        if (this.idleT <= 0) { this.startMove(weighted(MOVES, this.recent)); this.idleT = rand(1.6, 3.2); this.idleFlip = true; }
-      } else {
-        this.fallT += dt;
-        rotT = this.fall.fn(this.fallT, vy, tgt, this);
-        cont = !!this.fall.cont;
-        if (!this.fall.sxSet && this.fall.n !== 'spiral') tgt.sx = 1;
-      }
+      this.fallT += dt;
+      tgt.sx = 1;
+      rotT = this.fall.fn(this.fallT, vy, tgt, this);
+      if (this.fall.n !== 'spiral') tgt.sx = 1;
+      cont = !!this.fall.cont;
     }
-    if (!this.move && this.fall && this.fall.n !== 'spiral' && !this.dead) tgt.sx = 1;
-    // blend current pose toward target: this is what makes everything fluid
-    const kj = damp(this.dead ? 10 : 15, dt), ks = damp(26, dt);
-    for (const key of POSE_KEYS) {
-      if (key === 'sx') this.cur.sx += (tgt.sx - this.cur.sx) * ks;
-      else this.cur[key] += (tgt[key] - this.cur[key]) * kj;
+    // shoulders can windmill: keep them within half a turn of the target so nothing unwinds
+    for (const key of ['aNs', 'aFs']) this.bFrom[key] = tgt[key] + wrapAngle(this.bFrom[key] - tgt[key]);
+    // eased cross-fade from the pose we had when the action changed
+    if (this.bT < this.bDur) {
+      this.bT += dt;
+      const e = ease.inOutSine(Math.min(1, this.bT / this.bDur));
+      mixPose(this.bFrom, tgt, e, tgt);
+      rotT = cont ? lerp(this.bRotFrom, rotT, e) : this.bRotFrom + wrapAngle(rotT - this.bRotFrom) * e;
     }
-    if (cont) this.rot += (rotT - this.rot) * damp(this.dead ? 30 : 22, dt);
-    else this.rot += wrapAngle(rotT - this.rot) * damp(7, dt);
+    for (const key of ['aNs', 'aFs']) this.cur[key] = tgt[key] + wrapAngle(this.cur[key] - tgt[key]);
+    const kj = damp(this.dead ? 12 : 18, dt), ks = damp(24, dt);
+    for (const key of POSE_KEYS) this.cur[key] += (tgt[key] - this.cur[key]) * (key === 'sx' ? ks : kj);
+    if (cont) this.rot += (rotT - this.rot) * damp(this.dead ? 30 : 20, dt);
+    else this.rot += wrapAngle(rotT - this.rot) * damp(10, dt);
     this.rotVel = (this.rot - prevRot) / Math.max(dt, 1e-4);
     this.sxVel = (this.cur.sx - prevSx) / Math.max(dt, 1e-4);
 
@@ -208,57 +241,53 @@ class Hero {
     this.updateScarf(dt, env, mode);
     this.updateFx(dt, env, mode);
   }
-  startFall(mode) {
-    this.fall = weighted(FALLS, []);
-    this.fallT = 0; this.fallRot0 = wrapAngle(this.rot); this.rot = this.fallRot0;
-    this.fallDir = chance(0.5) ? -1 : 1;
-  }
 
+  // chibi proportions (world units): big head, short limbs, ~27 tall
   computeJoints(P, rot, x, y) {
     const polar = (a, l) => [Math.sin(a) * l, -Math.cos(a) * l];
     const add = (p, q) => [p[0] + q[0], p[1] + q[1]];
     const tb = P.tb;
-    const hip = polar(tb, -5.5), neck = polar(tb, 5.5);
-    const head = add(neck, polar(tb + P.hd, 6.4));
-    const sh = add(neck, polar(tb, -1.4));
+    const hip = polar(tb, -3.6), neck = polar(tb, 3.6);
+    const head = add(neck, polar(tb + P.hd, 4.6));
+    const sh = add(neck, polar(tb, -0.8));
     const dn = tb + Math.PI;
-    const elN = add(sh, polar(dn - P.aNs, 6.5)), haN = add(elN, polar(dn - P.aNs - P.aNe, 6));
-    const elF = add(sh, polar(dn - P.aFs, 6.5)), haF = add(elF, polar(dn - P.aFs - P.aFe, 6));
-    const knN = add(hip, polar(dn - P.lNh, 7.5)), ftN = add(knN, polar(dn - P.lNh + P.lNk, 7.5));
-    const knF = add(hip, polar(dn - P.lFh, 7.5)), ftF = add(knF, polar(dn - P.lFh + P.lFk, 7.5));
+    const elN = add(sh, polar(dn - P.aNs, 4.2)), haN = add(elN, polar(dn - P.aNs - P.aNe, 3.8));
+    const elF = add(sh, polar(dn - P.aFs, 4.2)), haF = add(elF, polar(dn - P.aFs - P.aFe, 3.8));
+    const knN = add(hip, polar(dn - P.lNh, 4.6)), ftN = add(knN, polar(dn - P.lNh + P.lNk, 4.4));
+    const knF = add(hip, polar(dn - P.lFh, 4.6)), ftF = add(knF, polar(dn - P.lFh + P.lFk, 4.4));
     const ha = tb + P.hd;
     const earSway = Math.sin(this.time * 6) * 0.05 - clamp(this.rotVel * 0.01, -0.3, 0.3) + P.ear * 0.25;
-    const ear1b = add(head, polar(ha - 0.5, 4.2)), ear1t = add(head, polar(ha - 1.25 - earSway, 15));
-    const ear2b = add(head, polar(ha - 0.85, 3.8)), ear2t = add(head, polar(ha - 1.6 - earSway * 1.3, 13));
-    const eye = add(head, polar(ha + 1.45, 2.9));
+    const ear1b = add(head, polar(ha - 0.45, 3.4)), ear1t = add(head, polar(ha - 1.2 - earSway, 10.5));
+    const ear2b = add(head, polar(ha - 0.85, 3.2)), ear2t = add(head, polar(ha - 1.55 - earSway * 1.3, 9));
+    const eye = add(head, polar(ha + 1.35, 2.5));
     const mid = [(hip[0] + neck[0]) / 2, (hip[1] + neck[1]) / 2];
     const pts = { hip, neck, head, sh, elN, haN, elF, haF, knN, ftN, knF, ftF, ear1b, ear1t, ear2b, ear2t, eye, mid };
     const c = Math.cos(rot), s = Math.sin(rot), sx = P.sx, sy = P.sy;
     const out = {};
     for (const k in pts) {
-      const lx = pts[k][0] * sx * HS, ly = pts[k][1] * sy * HS;
+      const lx = pts[k][0] * sx, ly = pts[k][1] * sy;
       out[k] = [x + lx * c - ly * s, y + lx * s + ly * c];
     }
-    out.sx = sx; out.rot = rot;
+    out.sx = sx; out.rot = rot; out.tb = tb;
     return out;
   }
 
   updateScarf(dt, env, mode) {
-    const J = this.J, sc = this.scarf, L = 3.3 * HS;
+    const J = this.J, sc = this.scarf, L = 2.7;
     const anchor = J.neck;
     if (!this.scarfInit) {
       sc.forEach((p, i) => { p.x = p.px = anchor[0] - i * L; p.y = p.py = anchor[1]; });
       this.scarfInit = true;
     }
-    const moving = mode === 'play' || mode === 'title' || mode === 'ready' ? 1 : 0.2;
+    const moving = mode === 'dead' ? 0.2 : 1;
     const step = Math.min(dt, 1 / 30);
     const wind = env.w.wind * env.windDir;
     for (let i = 1; i < sc.length; i++) {
       const p = sc[i];
       const vx = (p.x - p.px) * 0.93, vy = (p.y - p.py) * 0.93;
       p.px = p.x; p.py = p.y;
-      const ax = -1000 * moving + wind * 700 + Math.sin(this.time * 9 + i * 0.7) * 260 * (1 + env.gust);
-      const ay = 260 + Math.cos(this.time * 7 + i * 0.9) * 260;
+      const ax = -900 * moving + wind * 650 + Math.sin(this.time * 9 + i * 0.7) * 240 * (1 + env.gust);
+      const ay = 240 + Math.cos(this.time * 7 + i * 0.9) * 240;
       p.x += vx + ax * step * step; p.y += vy + ay * step * step;
     }
     sc[0].x = anchor[0]; sc[0].y = anchor[1];
@@ -276,16 +305,12 @@ class Hero {
 
   updateFx(dt, env, mode) {
     const J = this.J, scroll = this.scrollNow;
-    // sparkles from hands and feet while performing
     if (this.move || (this.dead && !this.landed)) {
       for (const k of ['haN', 'haF', 'ftN', 'ftF']) {
-        if (Math.random() < dt * 34) {
-          this.addPart(J[k][0], J[k][1], rand(-20, 20), rand(-20, 20), rand(0.35, 0.7), rand(0.7, 1.5), pick([[190, 245, 255], [255, 255, 255], [255, 190, 230]]));
-        }
+        if (Math.random() < dt * 22) this.addPart(J[k][0], J[k][1], rand(-20, 20), rand(-20, 20), rand(0.3, 0.6), 1, pick([[190, 245, 255], [255, 255, 255], [255, 190, 230]]));
       }
     }
-    // ambient motes around the spirit
-    if (Math.random() < dt * 8) this.addPart(J.mid[0] + rand(-8, 8), J.mid[1] + rand(-8, 8), rand(-10, 10), rand(-25, -5), rand(0.6, 1.2), rand(0.5, 1), [170, 230, 255]);
+    if (Math.random() < dt * 5) this.addPart(J.mid[0] + rand(-7, 7), J.mid[1] + rand(-7, 7), rand(-10, 10), rand(-25, -5), rand(0.6, 1.2), 1, [170, 230, 255]);
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i];
       p.life += dt;
@@ -293,25 +318,136 @@ class Hero {
       p.wx += p.vx * dt; p.y += p.vy * dt;
       p.vx *= Math.exp(-dt * 2.5); p.vy *= Math.exp(-dt * 2.5); p.vy += 20 * dt;
     }
-    for (let i = this.rings.length - 1; i >= 0; i--) {
-      const r = this.rings[i]; r.life += dt;
-      if (r.life > r.max) this.rings.splice(i, 1);
-    }
-    // light trail (world-anchored, so it draws the flight arc)
+    for (let i = this.rings.length - 1; i >= 0; i--) { const r = this.rings[i]; r.life += dt; if (r.life > r.max) this.rings.splice(i, 1); }
     this.trail.push({ wx: J.mid[0] + scroll, y: J.mid[1], t: this.time });
-    while (this.trail.length && this.time - this.trail[0].t > 0.55) this.trail.shift();
-    // afterimages on fast spins/twists
+    while (this.trail.length && this.time - this.trail[0].t > 0.5) this.trail.shift();
     this.ghostT -= dt;
-    const fast = Math.abs(this.rotVel) > 7 || Math.abs(this.sxVel) > 5;
-    if (fast && this.ghostT <= 0 && !this.dead) {
-      const g = {}; for (const k in J) g[k] = Array.isArray(J[k]) ? [J[k][0] + scroll, J[k][1]] : J[k];
-      this.ghosts.push({ J: g, life: 0 });
-      this.ghostT = 0.028;
-    }
-    for (let i = this.ghosts.length - 1; i >= 0; i--) { this.ghosts[i].life += dt; if (this.ghosts[i].life > 0.22) this.ghosts.splice(i, 1); }
+    if ((Math.abs(this.rotVel) > 7 || Math.abs(this.sxVel) > 5) && this.ghostT <= 0 && !this.dead) { this.wantGhost = true; this.ghostT = 0.035; }
+    for (let i = this.ghosts.length - 1; i >= 0; i--) { this.ghosts[i].life += dt; if (this.ghosts[i].life > 0.2) this.ghosts.splice(i, 1); }
   }
 
-  // ------------------------------------------------------------ drawing (display canvas)
+  // ------------------------------------------------------------ pixel rasterizer
+  rasterize(k, env) {
+    const buf = this.buf; buf.fill(0);
+    const J = this.J;
+    const ox = Math.floor(this.x * k), oy = Math.floor(this.y * k);
+    const fx = this.x * k - ox, fy = this.y * k - oy;
+    const L = (p) => [(p[0] - this.x) * k + SC + fx, (p[1] - this.y) * k + SC + fy];
+    const set = (x, y, m) => { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < SPR && y < SPR) buf[y * SPR + x] = m; };
+    const stamp = (cx, cy, w, m) => { const x0 = Math.floor(cx - w / 2 + 0.5), y0 = Math.floor(cy - w / 2 + 0.5); for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) set(x0 + i, y0 + j, m); };
+    const line = (a, b, w0, w1, m) => {
+      const p = L(a), q = L(b), n = Math.max(1, Math.ceil(Math.max(Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1])) * 1.5));
+      for (let i = 0; i <= n; i++) { const t = i / n; stamp(lerp(p[0], q[0], t), lerp(p[1], q[1], t), Math.round(lerp(w0, w1, t)), m); }
+    };
+    const blob = (c, rx, ry, ang, m) => { // filled ellipse, axis along `ang`
+      const p = L(c), r = Math.max(rx, ry) + 1, ca = Math.cos(ang), sa = Math.sin(ang);
+      for (let y = Math.floor(p[1] - r); y <= p[1] + r; y++) for (let x = Math.floor(p[0] - r); x <= p[0] + r; x++) {
+        const dx = x + 0.5 - p[0], dy = y + 0.5 - p[1];
+        const u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+        if ((u * u) / (rx * rx) + (v * v) / (ry * ry) <= 1) set(x, y, m);
+      }
+    };
+    // scarf (behind everything)
+    const sc = this.scarf;
+    for (let i = 1; i < sc.length; i++) line([sc[i - 1].x, sc[i - 1].y], [sc[i].x, sc[i].y], i < 6 ? 2 : 1, i < 6 ? 2 : 1, 3);
+    // far limbs
+    line(J.sh, J.elF, 2, 2, 2); line(J.elF, J.haF, 2, 1, 2);
+    line(J.hip, J.knF, 2, 2, 2); line(J.knF, J.ftF, 2, 2, 2);
+    line(J.ear2b, J.ear2t, 2, 1, 2); { const t = L(J.ear2t); set(t[0], t[1], 6); }
+    // body: soft chunky torso
+    const axis = Math.atan2(J.neck[1] - J.hip[1], J.neck[0] - J.hip[0]);
+    blob(J.mid, 4.6 * k * Math.max(0.6, Math.abs(J.sy || 1)), 3.3 * k * Math.max(0.55, Math.abs(J.sx)), axis, 1);
+    // near leg
+    line(J.hip, J.knN, 2, 2, 4); line(J.knN, J.ftN, 2, 2, 4);
+    // ears and head
+    const em = [lerp(J.ear1b[0], J.ear1t[0], 0.55), lerp(J.ear1b[1], J.ear1t[1], 0.55)];
+    line(J.ear1b, em, 2, 2, 7); line(em, J.ear1t, 2, 1, 6);
+    blob(J.head, 5.3 * k * Math.max(0.75, Math.abs(J.sx)), 5.3 * k, J.rot, 7);
+    // eye: only when we are facing the viewer
+    if (Math.abs(J.sx) > 0.3) { const e = L(J.eye); set(e[0], e[1], 5); set(e[0], e[1] + 1, 5); }
+    // near arm on top
+    line(J.sh, J.elN, 2, 2, 4); line(J.elN, J.haN, 2, 1, 4);
+    // ---- colourize: outline + top-light shading
+    const d = this.img.data;
+    const tint = mixc([255, 255, 255], env.pal.amb, 0.3);
+    const fl = env.flash;
+    const pal = {};
+    for (const m in MAT) pal[m] = MAT[m].map((c) => (m === '3' ? mulc(c, tint) : mixc(c, [255, 255, 255], fl * 0.5)));
+    for (let y = 0; y < SPR; y++) for (let x = 0; x < SPR; x++) {
+      const i = y * SPR + x, o = i * 4, m = buf[i];
+      if (m) {
+        const up = y > 0 ? buf[i - SPR] : 0, dn = y < SPR - 1 ? buf[i + SPR] : 0;
+        let c = up === 0 ? pal[m][1] : dn === 0 ? pal[m][2] : pal[m][0];
+        if (m === 4 || m === 7) { // seam where near limbs / head overlap the body
+          const lf = x > 0 ? buf[i - 1] : 0, rt = x < SPR - 1 ? buf[i + 1] : 0;
+          if (up === 1 || dn === 1 || lf === 1 || rt === 1 || (m === 4 && (up === 7 || dn === 7 || lf === 7 || rt === 7))) c = SEAM;
+        }
+        d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+      } else {
+        const n = (x > 0 && buf[i - 1]) || (x < SPR - 1 && buf[i + 1]) || (y > 0 && buf[i - SPR]) || (y < SPR - 1 && buf[i + SPR]);
+        if (n) { d[o] = OUTLINE[0]; d[o + 1] = OUTLINE[1]; d[o + 2] = OUTLINE[2]; d[o + 3] = 235; }
+        else d[o + 3] = 0;
+      }
+    }
+    this.sctx.putImageData(this.img, 0, 0);
+    return [ox - SC, oy - SC];
+  }
+
+  // draw into the pixel-art canvas (same grid as the world)
+  drawPixel(ctx, k, scroll, env) {
+    if (!this.J) return;
+    const night = 1 - env.pal.light;
+    const X = (wx) => Math.round((wx - scroll) * k), Y = (y) => Math.round(y * k);
+    const [sx, sy] = this.rasterize(k, env);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // banded halo, like the sun and moon
+    const c = this.J.mid, hx = c[0] * k, hy = c[1] * k;
+    ctx.fillStyle = '#7fd4ff';
+    for (const [r, a] of [[11, 0.05], [8, 0.07], [5.5, 0.1]]) { ctx.globalAlpha = a * (0.6 + night * 0.8); pixelDisc(ctx, hx, hy, r); }
+    // light trail
+    const tr = this.trail;
+    for (let i = 1; i < tr.length; i++) {
+      const f = i / tr.length;
+      ctx.globalAlpha = f * (0.45 + night * 0.3);
+      ctx.fillStyle = css(mixc([150, 120, 255], [150, 240, 255], f));
+      const a = tr[i - 1], b = tr[i];
+      const x0 = (a.wx - scroll) * k, y0 = a.y * k, x1 = (b.wx - scroll) * k, y1 = b.y * k;
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+      for (let j = 0; j < n; j++) { const t = j / n; ctx.fillRect(Math.round(lerp(x0, x1, t)), Math.round(lerp(y0, y1, t)), 1, f > 0.7 ? 2 : 1); }
+    }
+    // afterimages
+    for (const g of this.ghosts) {
+      ctx.globalAlpha = (1 - g.life / 0.2) * 0.32;
+      ctx.drawImage(g.cv, Math.round(g.wx - scroll * k), g.y);
+    }
+    // rings
+    ctx.fillStyle = '#bff0ff';
+    for (const r of this.rings) {
+      const f = r.life / r.max, rad = (r.r + f * (r.big ? 60 : 22)) * k;
+      ctx.globalAlpha = (1 - f) * 0.8;
+      const n = Math.max(8, Math.ceil(rad * 7)), cx = X(r.wx), cy = Y(r.y);
+      for (let i = 0; i < n; i++) { const a = (i / n) * TAU; ctx.fillRect(Math.round(cx + Math.cos(a) * rad), Math.round(cy + Math.sin(a) * rad), 1, 1); }
+    }
+    // particles
+    for (const p of this.parts) {
+      const f = p.life / p.max;
+      ctx.globalAlpha = (1 - f) * (f < 0.1 ? f * 10 : 1);
+      ctx.fillStyle = css(p.col);
+      ctx.fillRect(X(p.wx), Y(p.y), p.size, p.size);
+    }
+    ctx.restore();
+    // the sprite itself
+    ctx.drawImage(this.spr, sx, sy);
+    if (this.wantGhost) {
+      this.wantGhost = false;
+      const cv = this.ghostPool[this.ghostIdx++ % this.ghostPool.length], g = cv.getContext('2d');
+      g.clearRect(0, 0, SPR, SPR); g.drawImage(this.spr, 0, 0);
+      g.globalCompositeOperation = 'source-in'; g.fillStyle = '#8fdcff'; g.fillRect(0, 0, SPR, SPR); g.globalCompositeOperation = 'source-over';
+      this.ghosts.push({ cv, wx: sx + scroll * k, y: sy, life: 0 });
+    }
+  }
+
   glow(col) {
     const key = col.join(',');
     if (!this.glowCache[key]) {
@@ -323,141 +459,15 @@ class Hero {
     }
     return this.glowCache[key];
   }
-
-  draw(ctx, D, ox, oy, scroll, env) {
+  // soft light bloom at display resolution (lighting only, no shapes)
+  drawBloom(ctx, D, ox, oy, env) {
     if (!this.J) return;
-    const J = this.J;
     const night = 1 - env.pal.light;
-    const X = (wx) => (wx - scroll) * D + ox, Y = (y) => y * D + oy;
-    const P = (p) => [p[0] * D + ox, p[1] * D + oy];
+    const c = this.J.mid, r = (24 + night * 10 + Math.sin(this.time * 3) * 1.5) * D;
     ctx.save();
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.globalCompositeOperation = 'lighter';
-    // trail
-    const tr = this.trail;
-    if (tr.length > 2) {
-      for (let i = 1; i < tr.length; i++) {
-        const f = i / tr.length;
-        ctx.strokeStyle = css(mixc([140, 120, 255], [150, 240, 255], f), f * (0.35 + night * 0.25));
-        ctx.lineWidth = Math.max(1, f * 7 * D);
-        ctx.beginPath(); ctx.moveTo(X(tr[i - 1].wx), Y(tr[i - 1].y)); ctx.lineTo(X(tr[i].wx), Y(tr[i].y)); ctx.stroke();
-      }
-    }
-    // afterimages
-    for (const g of this.ghosts) {
-      const a = (1 - g.life / 0.22) * 0.35;
-      this.drawFigure(ctx, g.J, D, (p) => [X(p[0]), Y(p[1])], a, true);
-    }
-    // body glow
-    const gc = P(J.mid), gr = HS * (30 + night * 14 + Math.sin(this.time * 3) * 2) * D;
-    ctx.globalAlpha = 0.28 + night * 0.32 + env.flash * 0.2;
-    ctx.drawImage(this.glow([120, 220, 255]), gc[0] - gr, gc[1] - gr, gr * 2, gr * 2);
-    ctx.globalAlpha = 1;
-    // rings
-    for (const r of this.rings) {
-      const f = r.life / r.max;
-      ctx.strokeStyle = css(r.big ? [255, 220, 240] : [180, 240, 255], (1 - f) * 0.7);
-      ctx.lineWidth = (r.big ? 3 : 2) * D * (1 - f) + 0.5;
-      ctx.beginPath(); ctx.arc(X(r.wx), Y(r.y), (r.r + f * (r.big ? 70 : 26)) * D, 0, TAU); ctx.stroke();
-    }
-    // particles
-    for (const p of this.parts) {
-      const f = p.life / p.max, a = (1 - f) * (f < 0.1 ? f * 10 : 1);
-      const s = p.size * D * (1 - f * 0.5);
-      const px = X(p.wx), py = Y(p.y);
-      ctx.globalAlpha = a * 0.5;
-      ctx.drawImage(this.glow(p.col), px - s * 4, py - s * 4, s * 8, s * 8);
-      ctx.globalAlpha = a; ctx.fillStyle = css(p.col);
-      ctx.fillRect(px - s / 2, py - s / 2, s, s);
-    }
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    // scarf (behind body)
-    this.drawScarf(ctx, D, ox, oy, env);
-    // the spirit
-    this.drawFigure(ctx, J, D, P, 1, false, env);
+    ctx.globalAlpha = 0.16 + night * 0.24 + env.flash * 0.15;
+    ctx.drawImage(this.glow([120, 220, 255]), c[0] * D + ox - r, c[1] * D + oy - r, r * 2, r * 2);
     ctx.restore();
-  }
-
-  drawScarf(ctx, D, ox, oy, env) {
-    const sc = this.scarf, n = sc.length;
-    const left = [], right = [];
-    for (let i = 0; i < n; i++) {
-      const a = sc[Math.max(0, i - 1)], b = sc[Math.min(n - 1, i + 1)];
-      let dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
-      const w = HS * lerp(2.4, 0.5, i / (n - 1)) * (1 + Math.sin(this.time * 10 - i * 0.8) * 0.12);
-      left.push([(sc[i].x - dy * w) * D + ox, (sc[i].y + dx * w) * D + oy]);
-      right.push([(sc[i].x + dy * w) * D + ox, (sc[i].y - dx * w) * D + oy]);
-    }
-    const tint = mixc([255, 255, 255], env.pal.amb, 0.35);
-    ctx.fillStyle = css(mulc([255, 78, 112], tint));
-    ctx.beginPath(); ctx.moveTo(left[0][0], left[0][1]);
-    for (let i = 1; i < n; i++) ctx.lineTo(left[i][0], left[i][1]);
-    for (let i = n - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1]);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = css(mulc([255, 176, 160], tint)); ctx.lineWidth = Math.max(1, 0.9 * D);
-    ctx.beginPath(); ctx.moveTo(right[0][0], right[0][1]);
-    for (let i = 1; i < n - 2; i++) ctx.lineTo(right[i][0], right[i][1]);
-    ctx.stroke();
-    // knot at the neck
-    const nk = [sc[0].x * D + ox, sc[0].y * D + oy];
-    ctx.fillStyle = css(mulc([255, 96, 128], tint));
-    ctx.beginPath(); ctx.arc(nk[0], nk[1], 2.6 * HS * D, 0, TAU); ctx.fill();
-  }
-
-  drawFigure(ctx, J, D, P, alpha, ghost, env) {
-    const line = (a, b, w, col) => { const p = P(a), q = P(b); ctx.strokeStyle = col; ctx.lineWidth = w * D * HS; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); };
-    const limb = (a, b, c, w1, w2, col) => { line(a, b, w1, col); line(b, c, w2, col); };
-    const dot = (p, r, col) => { const q = P(p); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(q[0], q[1], r * D * HS, 0, TAU); ctx.fill(); };
-    const ear = (b, t, col) => {
-      const p = P(b), q = P(t);
-      const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len, ny = dx / len, w = 2.6 * D * HS;
-      ctx.fillStyle = col; ctx.beginPath();
-      ctx.moveTo(p[0] + nx * w, p[1] + ny * w);
-      ctx.quadraticCurveTo(p[0] + dx * 0.5 + nx * w * 1.3, p[1] + dy * 0.5 + ny * w * 1.3, q[0], q[1]);
-      ctx.quadraticCurveTo(p[0] + dx * 0.5 - nx * w * 0.6, p[1] + dy * 0.5 - ny * w * 0.6, p[0] - nx * w, p[1] - ny * w);
-      ctx.fill();
-    };
-    let core, far, tip;
-    if (ghost) {
-      ctx.globalCompositeOperation = 'lighter';
-      core = far = tip = `rgba(140,220,255,${alpha})`;
-    } else {
-      const fl = env ? env.flash : 0;
-      core = css(mixc([232, 248, 255], [255, 255, 255], fl));
-      far = css(mixc([150, 196, 230], [210, 225, 255], fl));
-      tip = '#8fe9ff';
-    }
-    // far limbs
-    limb(J.sh, J.elF, J.haF, 2.9, 2.4, far);
-    limb(J.hip, J.knF, J.ftF, 3.3, 2.7, far);
-    ear(J.ear2b, J.ear2t, far);
-    // torso
-    line(J.hip, J.mid, 6.2, core);
-    line(J.mid, J.neck, 7.2, core);
-    // near leg
-    limb(J.hip, J.knN, J.ftN, 3.5, 2.9, core);
-    // head + ears
-    ear(J.ear1b, J.ear1t, core);
-    if (!ghost) {
-      const a = P(J.ear1t), b = P(J.ear1b);
-      ctx.strokeStyle = tip; ctx.lineWidth = 1.4 * D * HS;
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(lerp(a[0], b[0], 0.3), lerp(a[1], b[1], 0.3)); ctx.stroke();
-    }
-    dot(J.head, 6.3, core);
-    if (!ghost) {
-      // eye (only when facing the camera side)
-      if (Math.abs(J.sx) > 0.25) {
-        const e = P(J.eye);
-        ctx.fillStyle = '#1a2348';
-        ctx.beginPath(); ctx.ellipse(e[0], e[1], 1.3 * HS * D * Math.abs(J.sx), 2.0 * HS * D, J.rot, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#9ff0ff'; ctx.fillRect(e[0] - 0.3 * D, e[1] - 1.1 * D, Math.max(1, 0.7 * D), Math.max(1, 0.7 * D));
-      }
-    }
-    // near arm on top
-    limb(J.sh, J.elN, J.haN, 3.0, 2.5, core);
-    dot(J.haN, 1.5, core);
-    if (ghost) ctx.globalCompositeOperation = 'source-over';
   }
 }
