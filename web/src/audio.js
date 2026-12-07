@@ -17,6 +17,23 @@ class Sound {
     this.C = null; this.muted = false; this.step = 0; this.chord = 0; this.nextNote = 0;
     this.pads = []; this.mood = 'day'; this.lastNote = 0;
     this.birdT = 2; this.owlT = 15; this.dropAcc = 0; this.chimeT = 4; this.t = 0;
+    this.lastStumble = -9;
+    this.ch = { music: true, score: true, ambient: true };
+    try { Object.assign(this.ch, JSON.parse(localStorage.getItem('aerial_sound') || '{}')); } catch (e) { /* ignore */ }
+  }
+  // user toggles: music / score sounds / ambient (environment + jumps + impacts)
+  setChannel(key, on) {
+    this.ch[key] = on;
+    try { localStorage.setItem('aerial_sound', JSON.stringify(this.ch)); } catch (e) { /* ignore */ }
+    this.applyChannels();
+  }
+  applyChannels() {
+    if (!this.C) return;
+    const t = this.C.currentTime;
+    this.musicEn.gain.setTargetAtTime(this.ch.music ? 1 : 0, t, 0.08);
+    this.scoreBus.gain.setTargetAtTime(this.ch.score ? 1 : 0, t, 0.03);
+    this.ambEn.gain.setTargetAtTime(this.ch.ambient ? 1 : 0, t, 0.08);
+    this.sfxBus.gain.setTargetAtTime(this.ch.ambient ? 0.9 : 0, t, 0.03);
   }
   init() {
     if (this.C) { if (this.C.state !== 'running') this.C.resume(); return; }
@@ -35,11 +52,14 @@ class Sound {
     // buses
     this.musicBus = C.createGain(); this.musicBus.gain.value = 0.5;
     this.musicFilter = C.createBiquadFilter(); this.musicFilter.type = 'lowpass'; this.musicFilter.frequency.value = 9000;
-    this.musicBus.connect(this.musicFilter); this.musicFilter.connect(this.master); this.send(this.musicFilter, 0.6);
+    this.musicEn = C.createGain();
+    this.musicBus.connect(this.musicFilter); this.musicFilter.connect(this.musicEn); this.musicEn.connect(this.master); this.send(this.musicEn, 0.6);
     this.ambBus = C.createGain(); this.ambBus.gain.value = 1;
     this.ambFilter = C.createBiquadFilter(); this.ambFilter.type = 'lowpass'; this.ambFilter.frequency.value = 18000;
-    this.ambBus.connect(this.ambFilter); this.ambFilter.connect(this.master); this.send(this.ambFilter, 0.22);
+    this.ambEn = C.createGain();
+    this.ambBus.connect(this.ambFilter); this.ambFilter.connect(this.ambEn); this.ambEn.connect(this.master); this.send(this.ambEn, 0.22);
     this.sfxBus = C.createGain(); this.sfxBus.gain.value = 0.9; this.sfxBus.connect(this.master); this.send(this.sfxBus, 0.3);
+    this.scoreBus = C.createGain(); this.scoreBus.connect(this.master); this.send(this.scoreBus, 0.3);
     // ambience loops
     this.wind = this.loop(this.pink, 'bandpass', 420, 0.8, this.ambBus);
     this.whistle = this.loop(this.white, 'bandpass', 1300, 9, this.ambBus);
@@ -58,6 +78,7 @@ class Sound {
     car.connect(g1); g1.connect(g2); g2.connect(this.crickets); this.crickets.connect(this.ambBus);
     car.start(); l1.start(); l2.start();
     this.nextNote = C.currentTime + 0.1;
+    this.applyChannels();
   }
   setMuted(m) { this.muted = m; if (this.C) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.C.currentTime, 0.05); }
   send(node, amt) { const g = this.C.createGain(); g.gain.value = amt; node.connect(g); g.connect(this.verb); return g; }
@@ -306,20 +327,41 @@ class Sound {
   score(n) {
     if (!this.C) return;
     const t = this.C.currentTime, M = MOODS[this.mood];
+    const duck = t - this.lastStumble < 0.45 ? 0.35 : 1;
     const a = M.scale[n % 5] + 12, b = M.scale[(n + 2) % 5] + 24;
-    this.bell(t, mtof(a), 0.07, this.sfxBus, 1.6);
-    this.bell(t + 0.08, mtof(b), 0.05, this.sfxBus, 1.8);
-    if (n % 10 === 0 && n > 0) for (let i = 0; i < 5; i++) this.bell(t + 0.18 + i * 0.07, mtof(M.scale[i] + 24), 0.04, this.sfxBus, 2);
+    this.bell(t, mtof(a), 0.07 * duck, this.scoreBus, 1.6);
+    this.bell(t + 0.08, mtof(b), 0.05 * duck, this.scoreBus, 1.8);
+    if (n % 10 === 0 && n > 0) for (let i = 0; i < 5; i++) this.bell(t + 0.18 + i * 0.07, mtof(M.scale[i] + 24), 0.04, this.scoreBus, 2);
   }
   // brushing an obstacle: gritty scrape + a wobbly "whoa" whoosh, varied every time
   stumble(type, ground) {
     if (!this.C) return;
     const C = this.C, t = C.currentTime;
+    this.lastStumble = t;
     const pan = this.panner(rand(-0.3, 0.3)); pan.connect(this.sfxBus);
+    // IMPACT: body thud + sharp crack
+    const th = C.createOscillator(), thg = C.createGain(), tf = ground ? rand(110, 150) : rand(150, 210);
+    th.frequency.setValueAtTime(tf, t); th.frequency.exponentialRampToValueAtTime(tf * 0.35, t + 0.16);
+    thg.gain.setValueAtTime(0.0001, t); thg.gain.exponentialRampToValueAtTime(0.65, t + 0.004); thg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    th.connect(thg); thg.connect(this.sfxBus); th.start(t); th.stop(t + 0.25);
+    const ck = this.oneShotNoise(this.white, t, 0.08), ckf = C.createBiquadFilter(), ckg = C.createGain();
+    ckf.type = 'highpass'; ckf.frequency.value = ground ? 900 : 2200;
+    ckg.gain.setValueAtTime(0.0001, t); ckg.gain.exponentialRampToValueAtTime(0.5, t + 0.002); ckg.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    ck.connect(ckf); ckf.connect(ckg); ckg.connect(pan);
+    // a tiny voiced "oof!" (two formants on a buzzy source), pitch varies
+    const v = C.createOscillator(), vg = C.createGain(), p0 = rand(260, 380);
+    v.type = 'sawtooth'; v.frequency.setValueAtTime(p0, t + 0.02); v.frequency.exponentialRampToValueAtTime(p0 * rand(0.55, 0.75), t + 0.2);
+    vg.gain.setValueAtTime(0.0001, t + 0.02); vg.gain.exponentialRampToValueAtTime(0.18, t + 0.04); vg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    v.connect(vg);
+    for (const [ff, q, a] of [[rand(600, 800), 6, 1], [rand(1100, 1400), 8, 0.6]]) {
+      const bf = C.createBiquadFilter(), bg = C.createGain(); bf.type = 'bandpass'; bf.frequency.value = ff; bf.Q.value = q; bg.gain.value = a;
+      vg.connect(bf); bf.connect(bg); bg.connect(pan);
+    }
+    v.start(t + 0.02); v.stop(t + 0.25);
     const sc = this.oneShotNoise(ground ? this.brown : this.white, t, 0.3), bp = C.createBiquadFilter(), g = C.createGain();
     bp.type = 'bandpass'; bp.Q.value = rand(2, 5);
     bp.frequency.setValueAtTime(ground ? rand(300, 600) : rand(1400, 2600), t); bp.frequency.exponentialRampToValueAtTime(ground ? 200 : rand(600, 1000), t + 0.2);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(ground ? 0.35 : 0.22, t + 0.008);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(ground ? 0.45 : 0.4, t + 0.008);
     for (let i = 1; i < 6; i++) g.gain.setValueAtTime(rand(0.05, 0.2), t + i * rand(0.02, 0.04)); // grit
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
     sc.connect(bp); bp.connect(g); g.connect(pan);
@@ -327,7 +369,7 @@ class Sound {
     for (let i = 0; i < randi(2, 5); i++) {
       const o = C.createOscillator(), og = C.createGain(), st = t + rand(0.03, 0.3), f = ground ? rand(300, 700) : rand(1800, 4200);
       o.frequency.setValueAtTime(f, st); o.frequency.exponentialRampToValueAtTime(f * 0.7, st + 0.04);
-      og.gain.setValueAtTime(0.0001, st); og.gain.exponentialRampToValueAtTime(0.03, st + 0.002); og.gain.exponentialRampToValueAtTime(0.0001, st + 0.06);
+      og.gain.setValueAtTime(0.0001, st); og.gain.exponentialRampToValueAtTime(0.06, st + 0.002); og.gain.exponentialRampToValueAtTime(0.0001, st + 0.06);
       o.connect(og); og.connect(pan); o.start(st); o.stop(st + 0.08);
     }
     // wobbling "whoa" air

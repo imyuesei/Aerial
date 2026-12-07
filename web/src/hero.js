@@ -216,21 +216,21 @@ function genFall() {
 
 // ---- stumble ("losing balance") styles; each instance gets random parameters
 const STUMBLES = [
-  { n: 'knock', w: 2, mk: (s) => ({ A: rand(0.8, 1.6), f: rand(7, 12) }),
+  { n: 'knock', w: 2, mk: (s) => ({ A: rand(1.4, 2.4), f: rand(7, 12) }),
     fn: (p, t, o, s, q) => { mixPose(PO.spread, PO.noodle, 0.5, o); o.hd += -s.ny * 1.2 * Math.exp(-p * 4); o.tb -= s.ny * 0.5 * Math.exp(-p * 3); o.ear = -0.8; return q.A * s.side * Math.exp(-p * 3) * Math.sin(p * q.f); } },
-  { n: 'spinout', w: 1.5, mk: () => ({ turns: rand(0.5, 1.4), e: pick(SPIN_EASE) }),
+  { n: 'spinout', w: 1.5, mk: () => ({ turns: rand(1, 2), e: pick(SPIN_EASE) }),
     fn: (p, t, o, s, q) => { mixPose(PO.noodle, PO.splat, 0.5 + 0.5 * Math.sin(t * 9), o); return q.turns * TAU * s.side * q.e(p); } },
-  { n: 'trip', w: 2, mk: () => ({ A: rand(0.8, 1.7) }),
+  { n: 'trip', w: 2, mk: () => ({ A: rand(1.3, 2.2) }),
     fn: (p, t, o, s, q) => { mixPose(PO.run1, PO.splat, Math.sin(Math.PI * p), o); o.aNs = -t * 16; o.aFs = -t * 16 + 2; o.lNh += 1.0 * Math.sin(Math.PI * p); return q.A * Math.sin(Math.PI * p) * (s.ny > 0.3 ? 1 : -1); } },
-  { n: 'flail', w: 2, mk: () => ({ r: rand(12, 20), f: rand(10, 16), A: rand(0.2, 0.5) }),
+  { n: 'flail', w: 2, mk: () => ({ r: rand(14, 22), f: rand(10, 16), A: rand(0.45, 0.8) }),
     fn: (p, t, o, s, q) => { mixPose(PO.neutral, PO.spread, 0.5, o); o.aNs = t * q.r; o.aFs = t * q.r + Math.PI; o.lNh = 0.6 + Math.sin(t * q.f) * 0.9; o.lFh = 0.6 - Math.sin(t * q.f) * 0.9; o.lNk = 1 + Math.sin(t * q.f + 1); o.hd = -0.4; o.ear = Math.sin(t * 20) * 0.8; return Math.sin(t * 8) * q.A * s.side; } },
-  { n: 'wobble', w: 2, mk: () => ({ A: rand(0.6, 1.2), f: rand(9, 15) }),
+  { n: 'wobble', w: 2, mk: () => ({ A: rand(1.0, 1.6), f: rand(9, 15) }),
     fn: (p, t, o, s, q) => { mixPose(PO.spread, PO.star, 0.5 + 0.5 * Math.sin(t * 11), o); o.aNs += Math.sin(t * 13) * 0.5; o.aFs -= Math.sin(t * 13) * 0.5; return q.A * s.side * Math.exp(-p * 2.5) * Math.sin(p * q.f); } },
-  { n: 'flinch', w: 1.5, mk: () => ({ kick: rand(0.3, 0.8) }),
+  { n: 'flinch', w: 1.5, mk: () => ({ kick: rand(0.7, 1.2) }),
     fn: (p, t, o, s, q) => { const c = Math.exp(-Math.pow((p - 0.25) / 0.2, 2)); mixPose(PO.spread, PO.curl, c, o); o.ear = -0.8 * c; return q.kick * s.side * c; } },
-  { n: 'twistout', w: 1.2, mk: () => ({ n: randi(1, 3), A: rand(0.2, 0.6) }),
+  { n: 'twistout', w: 1.2, mk: () => ({ n: randi(1, 3), A: rand(0.4, 0.8) }),
     fn: (p, t, o, s, q) => { mixPose(PO.noodle, PO.star, 0.5 + 0.5 * Math.sin(t * 7), o); o.sx = Math.cos(ease.out3(p) * TAU * q.n); return Math.sin(t * 9) * q.A; } },
-  { n: 'dazed', w: 1.5, mk: () => ({ f: rand(3, 5), A: rand(0.3, 0.6) }),
+  { n: 'dazed', w: 1.5, mk: () => ({ f: rand(3, 5), A: rand(0.5, 0.9) }),
     fn: (p, t, o, s, q) => { mixPose(PO.relax, PO.noodle, 0.5, o); o.hd = Math.sin(t * q.f) * 0.7; o.ear = -0.9; o.aNs = -0.2 + Math.sin(t * q.f) * 0.3; o.aFs = -0.4 - Math.sin(t * q.f) * 0.3; return Math.sin(t * q.f * 0.8) * q.A + 0.2; }, dizzy: true },
   { n: 'scramble', w: 1.5, mk: () => ({ f: rand(10, 15) }),
     fn: (p, t, o, s, q) => { mixPose(PO.run1, PO.run2, 0.5 + 0.5 * Math.sin(t * q.f), o); o.aNs = Math.sin(t * q.f) * 2.4; o.aFs = -Math.sin(t * q.f) * 2.4; o.hd = -0.5; return 0.35 + Math.sin(t * 6) * 0.25; } },
@@ -280,6 +280,8 @@ class Hero {
     this.newIdle();
   }
   reset() {
+    this.scarfShift = true; // the hero teleports back to the start height: carry the scarf along
+    this.parts.length = 0; this.rings.length = 0;
     this.dead = false; this.landed = false; this.move = null; this.stum = null; this.shake = 0; this.dizzy = 0;
     this.rot = wrapAngle(this.rot);
     this.fall = FALLS[1]; this.trail.length = 0; this.ghosts.length = 0;
@@ -332,7 +334,7 @@ class Hero {
   }
   flap() {
     let m;
-    if (this.stum && this.stum.t < 0.55) {
+    if (this.stum) {
       // still off balance: a panicky scramble instead of a clean move
       this.stum.kick = 1; this.shake = Math.max(this.shake, 0.55);
       m = { n: 'scramble', dur: 0.45, spin: 0, snd: 'swoop' };
@@ -355,9 +357,9 @@ class Hero {
     if (chance(0.25)) side = -side;
     this.rot = wrapAngle(this.rot);
     this.move = null;
-    this.stum = { type, q: type.mk(), t: 0, dur: rand(0.75, 1.15), side, ny, rot0: this.rot };
+    this.stum = { type, q: type.mk(), t: 0, dur: rand(1.0, 1.4), side, ny, rot0: this.rot, flash: 1 };
     this.beginBlend(0.1);
-    this.shake = rand(0.6, 1);
+    this.shake = rand(0.85, 1.2);
     if (type.dizzy || chance(0.25)) this.dizzy = rand(1, 1.6);
     const cols = ground ? [[120, 84, 60], [90, 160, 80], [160, 130, 100]] : [[150, 152, 196], [104, 106, 150], [200, 200, 230]];
     for (let i = 0; i < randi(7, 13); i++) {
@@ -420,6 +422,7 @@ class Hero {
       const s = this.stum;
       s.t += dt;
       const p = Math.min(1, s.t / s.dur);
+      s.flash *= Math.exp(-dt * 9);
       tgt.sx = 1;
       rotT = s.rot0 + s.type.fn(p, s.t, tgt, s, s.q);
       if (s.kick > 0.01) { // flapping while off balance
@@ -550,6 +553,11 @@ class Hero {
       const ay = 240 + Math.cos(this.time * 7 + i * 0.9) * 240;
       p.x += vx + ax * step * step; p.y += vy + ay * step * step;
     }
+    if (this.scarfShift) {
+      this.scarfShift = false;
+      const dx = anchor[0] - sc[0].x, dy = anchor[1] - sc[0].y;
+      for (const p of sc) { p.x += dx; p.px += dx; p.y += dy; p.py += dy; }
+    }
     sc[0].x = anchor[0]; sc[0].y = anchor[1];
     for (let it = 0; it < 4; it++) {
       for (let i = 1; i < sc.length; i++) {
@@ -630,7 +638,7 @@ class Hero {
     // ---- colourize: outline + top-light shading
     const d = this.img.data;
     const tint = mixc([255, 255, 255], env.pal.amb, 0.3);
-    const fl = env.flash;
+    const fl = Math.max(env.flash, this.stum ? this.stum.flash * 1.6 : 0);
     const pal = {};
     for (const m in MAT) pal[m] = MAT[m].map((c) => (m === '3' ? mulc(c, tint) : mixc(c, [255, 255, 255], fl * 0.5)));
     for (let y = 0; y < SPR; y++) for (let x = 0; x < SPR; x++) {
@@ -699,6 +707,14 @@ class Hero {
     ctx.restore();
     // the sprite itself
     ctx.drawImage(this.spr, sx, sy);
+    // "!" pops above the head when balance is lost
+    if (this.stum && this.stum.t < 0.5) {
+      const h = this.J.head, bounce = Math.round(Math.sin(Math.min(1, this.stum.t / 0.12) * Math.PI) * 2);
+      const px = Math.round(h[0] * k) + 4, py = Math.round((h[1] - 12) * k) - bounce;
+      ctx.fillStyle = OUTLINE[0] !== undefined ? css(OUTLINE) : '#1c1f4e';
+      ctx.fillRect(px - 1, py - 1, 3, 7);
+      ctx.fillStyle = '#ffe27a'; ctx.fillRect(px, py, 1, 3); ctx.fillRect(px, py + 4, 1, 1);
+    }
     // dizzy stars orbiting the head
     if (this.dizzy > 0) {
       const h = this.J.head, a0 = this.time * 7;

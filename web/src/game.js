@@ -35,6 +35,7 @@ const S = {
   scrollTicks: 0, acc: 0, alpha: 0, time: 0,
   landed: false, panelT: 0, shake: 0, white: 0, pop: 0, fade: 1,
   caption: { text: '', t: 99 }, lastPhase: '', muted: false, help: true,
+  paused: false, menuOpen: false, ui: { sound: null, rows: [], score: null },
 };
 
 function resize() {
@@ -113,7 +114,7 @@ function tick() {
     if (S.brushCD > 0) S.brushCD--;
     else {
       const b = brushContact();
-      if (b) { const t = hero.stumble(b.nx, b.ny, b.x, b.y, b.ground); if (t) sfx.stumble(t, b.ground); S.brushCD = b.ground ? 24 : 10; }
+      if (b) { const t = hero.stumble(b.nx, b.ny, b.x, b.y, b.ground); if (t) { sfx.stumble(t, b.ground); S.shake = Math.max(S.shake, 0.22); } S.brushCD = b.ground ? 30 : 12; }
     }
     for (const p of S.pipes) {
       if (!p.scored && p.x + PIPE_W / 2 <= PX) { p.scored = true; S.score++; S.pop = 1; sfx.score(S.score); }
@@ -146,6 +147,7 @@ function die(cause) {
   if (S.score > S.best) { S.best = S.score; S.newBest = true; saveBest(S.best); } else S.newBest = false;
 }
 function startGame() {
+  S.menuOpen = false; S.paused = false;
   S.mode = 'play'; S.vy = 0; S.score = 0; S.pipes = []; S.newBest = false; S.help = false; S.brushCD = 0;
   ensurePipes();
   sfx.start();
@@ -165,16 +167,42 @@ function press() {
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const key = e.key.toLowerCase();
-  if (e.code === 'Space' || key === 'arrowup' || key === 'enter') { e.preventDefault(); press(); return; }
+  if (key === 'p' || key === 'escape') { if (S.mode === 'play') setPaused(!S.paused); else S.menuOpen = false; return; }
+  if (S.paused) return;
+  if (e.code === 'Space' || key === 'arrowup' || key === 'enter') { e.preventDefault(); S.menuOpen = false; press(); return; }
   const wi = '123456'.indexOf(e.key);
   if (wi >= 0) { env.setWeather(WEATHER_ORDER[wi]); return; }
   if (key === 't') { env.t = (env.t + 0.125) % 1; return; }
   if (key === 'm') { S.muted = !S.muted; sfx.setMuted(S.muted); return; }
   if (key === 'h') { S.help = !S.help; return; }
 });
-cv.addEventListener('pointerdown', (e) => { e.preventDefault(); press(); });
+const inBox = (b, x, y) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+function setPaused(p) {
+  if (S.mode !== 'play' && p) return;
+  S.paused = p; S.flapQ = false;
+  if (p) sfx.suspend(); else { sfx.resume(); last = performance.now(); }
+}
+cv.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * (cv.width / r.width), y = (e.clientY - r.top) * (cv.height / r.height);
+  if (S.mode === 'title' || S.mode === 'ready') {
+    if (inBox(S.ui.sound, x, y)) { sfx.init(); S.menuOpen = !S.menuOpen; return; }
+    if (S.menuOpen) {
+      const row = S.ui.rows.find((b) => inBox(b, x, y));
+      if (row) { sfx.init(); sfx.setChannel(row.key, !sfx.ch[row.key]); return; }
+      S.menuOpen = false; return; // tap outside closes the menu
+    }
+  }
+  if (S.mode === 'play' && inBox(S.ui.score, x, y)) { setPaused(!S.paused); return; }
+  if (S.paused) return;
+  press();
+});
 cv.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
-document.addEventListener('visibilitychange', () => { if (document.hidden) sfx.suspend(); else { sfx.resume(); last = performance.now(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (S.mode === 'play') S.paused = true; sfx.suspend(); }
+  else { if (!S.paused) sfx.resume(); last = performance.now(); }
+});
 
 env.onThunder = (dist) => { sfx.thunder(dist); if (dist < 0.35) S.shake = Math.max(S.shake, 0.35); };
 env.onWeather = (type) => setCaption(type);
@@ -290,7 +318,16 @@ function drawUI() {
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) drawText(ctx, S.score, cx + dx * s * 0.6, y + dy * s * 0.6, s, '#8fe9ff', 'center', null);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     drawText(ctx, S.score, cx, y, s, '#ffffff');
-  }
+    const dpr = cv.width / cv.getBoundingClientRect().width || 1;
+    const bw = Math.max(textWidth(S.score, s) + s * 8, 72 * dpr), bh = Math.max(s * 13, 60 * dpr);
+    S.ui.score = { x: cx - bw / 2, y: Math.max(0, y + s * 3.5 - bh / 2), w: bw, h: bh };
+    if (S.mode === 'play' && !S.paused) { // tiny pause hint under the score
+      const hs = Math.max(1, Math.round(s / 4));
+      ctx.globalAlpha = 0.35; ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - hs * 3, y + s * 9, hs * 2, hs * 5); ctx.fillRect(cx + hs, y + s * 9, hs * 2, hs * 5);
+      ctx.globalAlpha = 1;
+    }
+  } else S.ui.score = null;
   // game over panel, laid out on an 80 x 62 unit grid
   if (S.mode === 'dead' && S.landed) {
     const t = clamp(S.panelT / 0.4, 0, 1), e = ease.out3(t);
@@ -312,22 +349,79 @@ function drawUI() {
     if (S.panelT > 0.7 && Math.sin(S.time * 4) > -0.3) drawText(ctx, again, cx, y + h + s * 6, fit(again, s, VW * 0.9), '#ffffff');
     ctx.globalAlpha = 1;
   }
-  // review/debug help
+  // review/debug help (bottom)
   if (S.help && (S.mode === 'title' || S.mode === 'ready')) {
-    const msg = '1-6 WEATHER   T TIME   M MUTE   H HIDE';
-    const s = fit(msg, DH / 300, VW * 0.92);
-    ctx.globalAlpha = 0.7;
-    drawText(ctx, msg, VX + VW - s * 6, s * 6, s, '#e8f0ff', 'right');
+    const msg = '1-6 WEATHER  T TIME  M MUTE  H HIDE';
+    const s = fit(msg, DH / 320, VW * 0.9);
+    ctx.globalAlpha = 0.6;
+    drawText(ctx, msg, cx, DH - s * 14, s, '#e8f0ff');
     ctx.globalAlpha = 1;
   }
-  if (S.muted) { const s = Math.max(1, Math.round(DH / 300)); drawText(ctx, 'MUTED', VX + s * 6, DH - s * 30, s, '#ffb0c0', 'left'); }
+  if (S.mode === 'title' || S.mode === 'ready') drawSoundMenu(); else S.ui.sound = null;
+  if (S.paused) {
+    ctx.fillStyle = 'rgba(8,4,26,0.55)'; ctx.fillRect(VX, 0, VW, DH);
+    const s = fit('PAUSED', DH / 90, VW * 0.7);
+    drawText(ctx, 'PAUSED', cx, DH * 0.4, s, '#ffffff');
+    const m = 'TAP THE SCORE TO RESUME';
+    drawText(ctx, m, cx, DH * 0.4 + s * 12, fit(m, s / 3, VW * 0.9), '#bfe6ff');
+  }
+  if (S.muted) { const s = Math.max(1, Math.round(DH / 300)); drawText(ctx, 'MUTED', VX + VW - s * 6, s * 6, s, '#ffb0c0', 'right'); }
+}
+
+const ICON_SPK = ['00010000', '00110100', '11110010', '11110010', '11110010', '00110100', '00010000'];
+const ICON_OFF = ['00010000', '00110000', '11110101', '11110010', '11110101', '00110000', '00010000'];
+function drawIcon(rows, x, y, s, col) {
+  ctx.fillStyle = col;
+  rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === '1') ctx.fillRect(x + i * s, y + j * s, s, s); });
+}
+function drawSoundMenu() {
+  const dpr = cv.width / cv.getBoundingClientRect().width || 1;
+  const s = Math.max(1, Math.min(Math.round(DH / 300), Math.floor(VW / 140)));
+  const minH = Math.round(44 * dpr);
+  const bh = Math.max(s * 13, minH), pad = s * 4;
+  const bx = VX + s * 5, by = s * 5;
+  const allOff = !sfx.ch.music && !sfx.ch.score && !sfx.ch.ambient;
+  const label = 'SOUND';
+  const bw = pad * 2 + s * 9 + textWidth(label, s) + s * 10;
+  S.ui.sound = { x: bx, y: by, w: bw, h: bh };
+  ctx.fillStyle = S.menuOpen ? 'rgba(30,22,70,0.85)' : 'rgba(16,10,40,0.6)'; ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = 'rgba(160,220,255,0.55)';
+  ctx.fillRect(bx, by, bw, s); ctx.fillRect(bx, by + bh - s, bw, s); ctx.fillRect(bx, by, s, bh); ctx.fillRect(bx + bw - s, by, s, bh);
+  const ty = by + Math.round((bh - 7 * s) / 2);
+  drawIcon(allOff ? ICON_OFF : ICON_SPK, bx + pad, ty, s, '#ffffff');
+  drawText(ctx, label, bx + pad + s * 10, ty, s, '#ffffff', 'left');
+  // dropdown arrow
+  const ax = bx + bw - pad - s * 5, ay = ty + s * (S.menuOpen ? 4 : 2);
+  ctx.fillStyle = '#bfe6ff';
+  for (let i = 0; i < 3; i++) ctx.fillRect(ax + i * s, S.menuOpen ? ay - i * s : ay + i * s, (5 - i * 2) * s, s);
+  S.ui.rows = [];
+  if (!S.menuOpen) return;
+  const opts = [['music', 'MUSIC'], ['score', 'SCORE SOUNDS'], ['ambient', 'AMBIENT + JUMPS']];
+  const rw = Math.max(bw, pad * 2 + s * 11 + textWidth('AMBIENT + JUMPS', s) + s * 8 + textWidth('OFF', s));
+  let y = by + bh + s;
+  ctx.fillStyle = 'rgba(16,10,40,0.85)'; ctx.fillRect(bx, y, rw, bh * opts.length + s * 2);
+  ctx.fillStyle = 'rgba(160,220,255,0.4)'; ctx.fillRect(bx, y, rw, s); ctx.fillRect(bx, y + bh * opts.length + s, rw, s);
+  y += s;
+  for (const [key, name] of opts) {
+    const on = sfx.ch[key];
+    const yy = y + Math.round((bh - 7 * s) / 2);
+    // checkbox
+    ctx.fillStyle = '#bfe6ff';
+    const cxb = bx + pad;
+    ctx.fillRect(cxb, yy, s * 7, s); ctx.fillRect(cxb, yy + s * 6, s * 7, s); ctx.fillRect(cxb, yy, s, s * 7); ctx.fillRect(cxb + s * 6, yy, s, s * 7);
+    if (on) { ctx.fillStyle = '#8fffc0'; ctx.fillRect(cxb + s * 2, yy + s * 2, s * 3, s * 3); }
+    drawText(ctx, name, cxb + s * 11, yy, s, on ? '#ffffff' : '#8890b8', 'left');
+    drawText(ctx, on ? 'ON' : 'OFF', bx + rw - pad, yy, s, on ? '#8fffc0' : '#ff9fb0', 'right');
+    S.ui.rows.push({ x: bx, y, w: rw, h: bh, key });
+    y += bh;
+  }
 }
 
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
-  update(dt);
+  if (!S.paused) update(dt);
   render();
   requestAnimationFrame(frame);
 }
