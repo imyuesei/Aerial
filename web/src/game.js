@@ -204,6 +204,11 @@ document.addEventListener('visibilitychange', () => {
   else { if (!S.paused) sfx.resume(); last = performance.now(); }
 });
 
+// hooks for the Android wrapper (app sent to background / brought back)
+window.appPause = () => { if (S.mode === 'play') S.paused = true; sfx.suspend(); };
+window.appResume = () => { if (!S.paused) sfx.resume(); last = performance.now(); };
+// the review keys only make sense with a keyboard
+S.help = !!(window.matchMedia && window.matchMedia('(any-pointer: fine)').matches);
 env.onThunder = (dist) => { sfx.thunder(dist); if (dist < 0.35) S.shake = Math.max(S.shake, 0.35); };
 env.onWeather = (type) => setCaption(type);
 function setCaption(type) { S.caption.text = phaseName(env.t) + '  -  ' + WEATHER_NAMES[type || env.wType]; S.caption.t = 0; }
