@@ -29,7 +29,6 @@ public final class Game {
     public final Hero hero = new Hero();
     /** the Shadow that chases the hero (visual only) */
     public final Chaser chaser = new Chaser();
-    private float glanceCD = 3;
     public final Sound sfx;
     private final Store store;
 
@@ -263,15 +262,9 @@ public final class Game {
         env.update(dt, scroll);
         ryOff *= exp(-dt * 30);
         float ry = heroRenderY() + ryOff;
-        hero.threat = mode == PLAY ? 0.15f + 0.85f * chaser.closeness : 0;
         hero.update(dt, PX, ry, vy * 30, env, scroll, mode);
         chaser.update(dt, PX, ry, env, scroll, mode, landed);
-        // the hero keeps an eye on the Shadow: looks back at it now and then
         if (chaser.lunged) sfx.lunge();
-        if (mode != DEAD && (glanceCD -= dt) <= 0) {
-            hero.glance(false);
-            glanceCD = mode == PLAY ? rand(2.2f, 4.5f) * (1 - 0.4f * chaser.closeness) : rand(3, 6);
-        }
         sfx.update(env, mode == PLAY, vy * 30);
         shake *= exp(-dt * 7); white *= exp(-dt * 6); pop *= exp(-dt * 8);
         if (landed) panelT += dt;

@@ -85,9 +85,6 @@ public final class Hero {
         PO.put("noodle", mk(TB, 0.2f, HD, 0.4f, ANS, 0.8f, ANE, 1.2f, AFS, -1.2f, AFE, 1.0f, LNH, 0.8f, LNK, 1.4f, LFH, -0.4f, LFK, 1.1f, EAR, -0.6f));
         PO.put("splat", mk(TB, 0.0f, HD, 0.1f, ANS, 1.7f, ANE, 0.3f, AFS, -1.7f, AFE, 0.3f, LNH, 0.6f, LNK, 0.3f, LFH, -0.6f, LFK, 0.3f, EAR, -0.6f));
     }
-    /** falls with intent (used while being chased) */
-    static final String[] P_FALL_URGENT = {"glide", "dive", "skydive", "superman", "spread", "reach", "run1", "swimA", "star", "heroic", "scale", "wingDown"};
-    static final java.util.HashSet<String> RELAXED = new java.util.HashSet<>(java.util.Arrays.asList("backfloat", "sitfall", "leaf", "pencil", "tumble"));
     static final String[] P_LAUNCH = {"crouch", "stretch", "arch", "wingUp", "tuck", "frog", "cheer", "crouch", "reach", "lunge", "swimA", "heroic"};
     static final String[] P_MID = {"tuck", "pike", "star", "split", "stag", "ring", "scale", "arch", "stretch", "pencil", "kick", "frog", "hug", "curl", "spread", "pikeOpen", "dancer", "cheer", "superman", "bow", "sit", "run1", "run2", "wingDown", "lunge"};
     static final String[] P_END = {"stretch", "star", "glide", "arch", "spread", "cheer", "reach", "dancer", "scale", "superman", "float", "heroic", "wingDown", "stag"};
@@ -259,10 +256,9 @@ public final class Hero {
     }
 
     // ---- procedural fall style
-    static Fall genFall() { return genFall(P_FALL); }
-    static Fall genFall(String[] pool) {
+    static Fall genFall() {
         boolean mir = chance(0.4f);
-        float[] A = variant(pick(pool), 0.3f, mir), B = variant(pick(pool), 0.3f, mir);
+        float[] A = variant(pick(P_FALL), 0.3f, mir), B = variant(pick(P_FALL), 0.3f, mir);
         float freq = rand(0.4f, 2.5f), mixAmp = rand();
         boolean diveBias = chance(0.4f);
         int mode = (int) wpick(0, 3, 1, 1.4f, 2, 2, 3, 1.4f, 4, 0.6f, 5, 1.2f); // follow, spin, sway, fixed, accel, wobble
@@ -409,17 +405,6 @@ public final class Hero {
     /** true for the dark chaser: no scarf, no light, red eye, smoke instead of sparkles */
     final boolean shadow;
     private final float[][][] mat;
-    /** how close the chaser is, 0..1 (set by the game): makes the hero's falls more urgent */
-    public float threat = 0;
-    // a quick look back over the shoulder at the chaser
-    private float glanceT = 9, glanceDur = 0.6f; private boolean glanceAlarm; float alarmT = 9;
-    private boolean airRun = false;
-
-    /** joint follow speed multiplier (<1 = looser, more fluid limbs) */
-    float soft = 1;
-    /** move the accumulated rotation by whole turns without visibly changing it */
-    void shiftRot(float d) { rot += d; bRotFrom += d; }
-
     public Hero() { this(false); }
     public Hero(boolean shadow) {
         this.shadow = shadow;
@@ -432,7 +417,7 @@ public final class Hero {
     public void reset() {
         scarfShift = true; // the hero teleports back to the start height: carry the scarf along
         parts.clear(); rings.clear();
-        dead = false; landed = false; move = null; stum = null; shake = 0; dizzy = 0; glanceT = 9; alarmT = 9;
+        dead = false; landed = false; move = null; stum = null; shake = 0; dizzy = 0;
         rot = wrapAngle(rot);
         fall = FALLS[1]; trail.clear(); ghosts.clear();
         newIdle();
@@ -484,19 +469,13 @@ public final class Hero {
         beginBlend(0.14f);
         stum = null;
         move = m; mp = 0;
-        moveSpeed = rand(0.86f, 1.18f) * (1 + 0.25f * threat);
+        moveSpeed = rand(0.86f, 1.18f);
         moveRot0 = rot;
         moveSpin = m.mirSpin ? -m.spin : m.spin;
     }
     void startFall() {
-        boolean urgent = threat > 0.15f;
-        if (chance(0.6f)) { fall = genFall(urgent ? P_FALL_URGENT : P_FALL); fallJit = null; fallOv = fall.overlays; }
-        else {
-            fall = weightedFall(fall.n);
-            if (urgent) for (int i = 0; i < 4 && RELAXED.contains(fall.n); i++) fall = weightedFall(fall.n);
-            fallJit = randJit(0.25f); fallOv = chance(0.5f) ? makeOverlays(1) : new Overlay[0];
-        }
-        airRun = urgent && chance(0.35f + 0.4f * threat);
+        if (chance(0.6f)) { fall = genFall(); fallJit = null; fallOv = fall.overlays; }
+        else { fall = weightedFall(fall.n); fallJit = randJit(0.25f); fallOv = chance(0.5f) ? makeOverlays(1) : new Overlay[0]; }
         fallT = 0; rot = wrapAngle(rot); fallRot0 = rot;
         fallDir = chance(0.5f) ? -1 : 1;
         fallDur = rand(0.6f, 1.5f);
@@ -653,32 +632,8 @@ public final class Hero {
             float st = smoothstep(fallT / 0.35f);
             if (fallJit != null) for (int k = 0; k < NJ; k++) tgt[k] += fallJit[k] * st;
             for (Overlay ov : fallOv) ov.fn.f(fallT, tgt, st, Float.NaN);
-            if (threat > 0) { // pressing on: lean into it, and sometimes run on air
-                tgt[TB] += 0.2f * threat * st; tgt[EAR] += 0.3f * threat;
-                if (!fall.cont) rotT += 0.22f * threat * st;
-                if (airRun) {
-                    float u = st * smoothstep((threat - 0.3f) / 0.4f), a = time * (12 + 5 * threat);
-                    tgt[LNH] = lerp(tgt[LNH], 0.5f + sin(a) * 0.9f, u); tgt[LFH] = lerp(tgt[LFH], 0.5f - sin(a) * 0.9f, u);
-                    tgt[LNK] = lerp(tgt[LNK], 1.1f - cos(a) * 0.5f, u); tgt[LFK] = lerp(tgt[LFK], 1.1f + cos(a) * 0.5f, u);
-                    tgt[ANS] = lerp(tgt[ANS], -sin(a) * 1.3f, u * 0.8f); tgt[AFS] = lerp(tgt[AFS], sin(a) * 1.3f, u * 0.8f);
-                    tgt[ANE] = lerp(tgt[ANE], 1.3f, u * 0.8f); tgt[AFE] = lerp(tgt[AFE], 1.3f, u * 0.8f);
-                }
-            }
             cont = fall.cont;
             if (fallT > fallDur) startFall(); // long falls keep changing style
-        }
-        // a glance back at the chaser: turn to face it for a moment
-        glanceT += dt; alarmT += dt;
-        if (glanceT < glanceDur && !dead && stum == null) {
-            float p = glanceT / glanceDur;
-            float b = smoothstep(p / 0.25f) * (1 - smoothstep((p - 0.6f) / 0.4f));
-            if (move == null) {
-                tgt[SX] = lerp(tgt[SX], -1, b);
-                if (!cont) rotT *= 1 - b * 0.7f;
-                tgt[HD] += 0.25f * b; tgt[TB] -= 0.15f * b;
-            } else tgt[HD] -= 0.3f * b; // mid-trick: just a flick of the head
-            tgt[EAR] = lerp(tgt[EAR], glanceAlarm ? -0.9f : -0.3f, b);
-            if (glanceAlarm) { tgt[ANS] = lerp(tgt[ANS], 1.2f, b * 0.6f); tgt[AFS] = lerp(tgt[AFS], 1.0f, b * 0.6f); tgt[LNH] = lerp(tgt[LNH], 1.2f, b * 0.5f); }
         }
         finish(dt, rotT, cont, prevRot, prevSx, env, mode);
     }
@@ -687,13 +642,6 @@ public final class Hero {
     public void shadowFlap() {
         startMove(pickMove());
         fxBoost = Math.max(fxBoost, 0.35f);
-    }
-
-    /** look back at the chaser; `alarm` adds a flinch */
-    public void glance(boolean alarm) {
-        if (dead || stum != null || glanceT < glanceDur + 0.3f) return;
-        glanceT = 0; glanceDur = alarm ? rand(0.5f, 0.65f) : rand(0.55f, 0.8f); glanceAlarm = alarm;
-        if (alarm) shake = Math.max(shake, 0.3f);
     }
 
     /** the chaser: drive the rig straight from a target pose computed elsewhere */
@@ -723,9 +671,9 @@ public final class Hero {
             rotT = cont ? lerp(bRotFrom, rotT, e) : bRotFrom + wrapAngle(rotT - bRotFrom) * e;
         }
         cur[ANS] = tgt[ANS] + wrapAngle(cur[ANS] - tgt[ANS]); cur[AFS] = tgt[AFS] + wrapAngle(cur[AFS] - tgt[AFS]);
-        float kj = damp((dead ? 12 : 18) * soft, dt), ks = damp(24 * soft, dt);
+        float kj = damp(dead ? 12 : 18, dt), ks = damp(24, dt);
         for (int i = 0; i < NK; i++) cur[i] += (tgt[i] - cur[i]) * (i == SX ? ks : kj);
-        if (cont) rot += (rotT - rot) * damp((dead ? 30 : 20) * soft, dt);
+        if (cont) rot += (rotT - rot) * damp(dead ? 30 : 20, dt);
         else rot += wrapAngle(rotT - rot) * damp(10, dt);
         rotVel = (rot - prevRot) / Math.max(dt, 1e-4f);
         sxVel = (cur[SX] - prevSx) / Math.max(dt, 1e-4f);
@@ -1008,9 +956,8 @@ public final class Hero {
         px.blit(spr, sx, sy);
         // "!" pops above the head when balance is lost
         float[] h = J.get("head");
-        float at = stum != null ? stum.t : alarmT;
-        if (at < 0.5f) {
-            int bounce = round(sin(Math.min(1, at / 0.12f) * PI) * 2);
+        if (stum != null && stum.t < 0.5f) {
+            int bounce = round(sin(Math.min(1, stum.t / 0.12f) * PI) * 2);
             int ex = round(h[0] * k) + 4, ey = round((h[1] - 12) * k) - bounce;
             px.rect(ex - 1, ey - 1, 3, 7, OUTLINE, 1);
             px.rect(ex, ey, 1, 3, 0xffe27a, 1); px.rect(ex, ey + 4, 1, 1, 0xffe27a, 1);

@@ -8,6 +8,8 @@ import static com.aerial.game.core.U.*;
  * It flies the hero's exact path a moment behind (it reaches each point where the hero was, as the
  * world scrolls), and where the hero flapped it flaps too, but always with an acrobatic move of its
  * own choosing from the same large repertoire. It never stumbles: when the hero stumbles it lunges.
+ * Every pillar passed without a stumble makes it fall further behind; five in a row and it drops
+ * out of sight. One stumble brings it straight back to its starting spot with a lunge.
  * After a crash it closes in and looms over the hero.
  */
 public final class Chaser {
@@ -17,10 +19,12 @@ public final class Chaser {
     private static final float SCROLL_V = Game.PIPE_V * 30; // world units per second
     private int act = FLY;
     private float actT = 0, time = 0;
-    private float x = -60, y = 244, dist = 62, dashOff = 0, pressure = 0.15f;
-    private boolean placed = false, catchBlend = false;
-    /** 0..1: how close it is now */
-    public float closeness = 0;
+    private static final float BASE_DIST = 48; // its starting spot behind the hero
+    private static final int STREAK_GONE = 5;
+    private float x = -60, y = 244, dist = BASE_DIST, dashOff = 0;
+    private int streak = 0;          // pillars passed in a row without a stumble
+    private boolean clean = true;    // no stumble since the last pillar
+    private boolean placed = false;
     /** set for one frame when it lunges (a whoosh plays) */
     public boolean lunged = false;
 
@@ -36,10 +40,8 @@ public final class Chaser {
     private static final float[] LUNGE_P = mk(TB, 0.0f, HD, -0.25f, ANS, 3.05f, ANE, 0.0f, AFS, 2.9f, AFE, 0.1f, LNH, -0.3f, LNK, 0.05f, LFH, -0.15f, LFK, 0.15f, SY, 1.08f, EAR, 1.0f);
     private static final float[] LOOM_P = mk(TB, -0.15f, HD, 0.55f, ANS, 2.9f, ANE, 1.3f, AFS, 2.5f, AFE, 1.5f, LNH, 0.35f, LNK, 0.9f, LFH, 0.1f, LFK, 1.2f, SY, 1.04f, EAR, 0.8f);
 
-    public Chaser() { body.soft = 0.8f; body.threat = 0.6f; } // a little looser than the hero, and always pressing
-
     public void reset() { // back to the start
-        act = FLY; pressure = 0.15f; fCount = 0; catchBlend = false;
+        act = FLY; fCount = 0; streak = 0; clean = true;
         body.reset();
     }
 
@@ -48,13 +50,17 @@ public final class Chaser {
         flaps[(fHead + fCount) % flaps.length] = time;
         if (fCount < flaps.length) fCount++; else fHead = (fHead + 1) % flaps.length;
     }
-    /** the hero brushed something: the Shadow never stumbles, it lunges */
+    /** the hero brushed something: the Shadow never stumbles; it comes straight back with a lunge */
     public void heroStumbled() {
-        pressure = Math.min(1.2f, pressure + 0.3f);
+        streak = 0; clean = false;
+        dist = Math.min(dist, BASE_DIST); // straight back to its spot: the spring makes it a dash
         if (act == FLY) { act = LUNGE; actT = 0; lunged = true; body.fxBoost = 1; body.beginBlend(0.08f); }
     }
-    /** a pillar passed: the hero gains a little ground */
-    public void heroScored() { pressure = Math.max(0, pressure - 0.05f); }
+    /** a pillar passed: a clean one leaves the Shadow further behind */
+    public void heroScored() {
+        if (clean) streak = Math.min(STREAK_GONE, streak + 1);
+        clean = true;
+    }
 
     public float x() { return x; }
 
@@ -76,14 +82,13 @@ public final class Chaser {
         hT[(hHead + hCount) % HN] = time; hY[(hHead + hCount) % HN] = hy;
         if (hCount < HN) hCount++; else hHead = (hHead + 1) % HN;
 
-        // how far behind: closes in over a run, falls back a little at each pillar
-        if (mode == 2) {
-            pressure = Math.min(1.2f, pressure + dt * 0.04f);
-            float want = lerp(66, 40, clamp(pressure, 0, 1)) + sin(time * 0.6f) * 3;
-            dist += (want - dist) * damp(1.0f, dt);
-        } else if (mode != 3) dist += (62 - dist) * damp(2, dt);
-        closeness = clamp((66 - dist + dashOff * 0.5f) / 26, 0, 1);
-        body.threat = mode == 2 ? 0.5f + 0.5f * closeness : 0.3f;
+        // how far behind: each clean pillar drops it back a step; at five it is out of the frame
+        if (mode != 3) {
+            int st = mode == 2 ? streak : 0;
+            float want = st >= STREAK_GONE ? hx + 45 : lerp(BASE_DIST, hx + 8, st / (float) STREAK_GONE);
+            want += sin(time * 0.6f) * 3;
+            dist += (want - dist) * damp(st == 0 ? 3 : 1.4f, dt);
+        }
 
         // it is where the hero was `delay` seconds ago
         float delay = dist / SCROLL_V, tp = time - delay;
@@ -106,7 +111,7 @@ public final class Chaser {
             ty = act == LUNGE ? lerp(py, hy, 0.6f * sin(PI * Math.min(1, p))) : py; // a lunge cuts straight at the hero
         }
         if (!placed) { x = tx - 40; y = ty; placed = true; }
-        x += (Math.max(17, tx) - x) * damp(mode == 3 ? 3 : 10, dt);
+        x += (tx - x) * damp(mode == 3 ? 3 : 10, dt);
         y += (ty - y) * damp(mode == 3 ? 4 : 20, dt);
         y = Math.min(y, Env.BASEY - 16);
 
