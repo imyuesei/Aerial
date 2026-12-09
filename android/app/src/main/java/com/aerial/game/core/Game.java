@@ -77,7 +77,7 @@ public final class Game {
         ps = Math.max(1, Math.round(DH / 256f));
         ph = (int) Math.ceil(DH / (float) ps); pw = (int) Math.ceil(VW / (float) ps);
         k = ph / 512f; D = k * ps; WW = pw / k;
-        PX = clamp(WW * 0.2f, 50, 250);
+        PX = clamp(WW * 0.36f, 90, 320); // room behind the hero for the chase
         pc.resize(pw, ph); fx.resize(pw, ph); hc.resize(pw, ph); ha.resize(pw, ph);
         fg.resize(pw + 1, ph); // +1: room for the sub-pixel shift
         env.resize(pw, ph, k);

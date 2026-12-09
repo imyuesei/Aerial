@@ -415,6 +415,11 @@ public final class Hero {
     private float glanceT = 9, glanceDur = 0.6f; private boolean glanceAlarm; float alarmT = 9;
     private boolean airRun = false;
 
+    /** joint follow speed multiplier (<1 = looser, more fluid limbs) */
+    float soft = 1;
+    /** move the accumulated rotation by whole turns without visibly changing it */
+    void shiftRot(float d) { rot += d; bRotFrom += d; }
+
     public Hero() { this(false); }
     public Hero(boolean shadow) {
         this.shadow = shadow;
@@ -712,9 +717,9 @@ public final class Hero {
             rotT = cont ? lerp(bRotFrom, rotT, e) : bRotFrom + wrapAngle(rotT - bRotFrom) * e;
         }
         cur[ANS] = tgt[ANS] + wrapAngle(cur[ANS] - tgt[ANS]); cur[AFS] = tgt[AFS] + wrapAngle(cur[AFS] - tgt[AFS]);
-        float kj = damp(dead ? 12 : 18, dt), ks = damp(24, dt);
+        float kj = damp((dead ? 12 : 18) * soft, dt), ks = damp(24 * soft, dt);
         for (int i = 0; i < NK; i++) cur[i] += (tgt[i] - cur[i]) * (i == SX ? ks : kj);
-        if (cont) rot += (rotT - rot) * damp(dead ? 30 : 20, dt);
+        if (cont) rot += (rotT - rot) * damp((dead ? 30 : 20) * soft, dt);
         else rot += wrapAngle(rotT - rot) * damp(10, dt);
         rotVel = (rot - prevRot) / Math.max(dt, 1e-4f);
         sxVel = (cur[SX] - prevSx) / Math.max(dt, 1e-4f);
