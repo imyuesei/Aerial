@@ -85,6 +85,9 @@ public final class Hero {
         PO.put("noodle", mk(TB, 0.2f, HD, 0.4f, ANS, 0.8f, ANE, 1.2f, AFS, -1.2f, AFE, 1.0f, LNH, 0.8f, LNK, 1.4f, LFH, -0.4f, LFK, 1.1f, EAR, -0.6f));
         PO.put("splat", mk(TB, 0.0f, HD, 0.1f, ANS, 1.7f, ANE, 0.3f, AFS, -1.7f, AFE, 0.3f, LNH, 0.6f, LNK, 0.3f, LFH, -0.6f, LFK, 0.3f, EAR, -0.6f));
     }
+    /** falls with intent (used while being chased) */
+    static final String[] P_FALL_URGENT = {"glide", "dive", "skydive", "superman", "spread", "reach", "run1", "swimA", "star", "heroic", "scale", "wingDown"};
+    static final java.util.HashSet<String> RELAXED = new java.util.HashSet<>(java.util.Arrays.asList("backfloat", "sitfall", "leaf", "pencil", "tumble"));
     static final String[] P_LAUNCH = {"crouch", "stretch", "arch", "wingUp", "tuck", "frog", "cheer", "crouch", "reach", "lunge", "swimA", "heroic"};
     static final String[] P_MID = {"tuck", "pike", "star", "split", "stag", "ring", "scale", "arch", "stretch", "pencil", "kick", "frog", "hug", "curl", "spread", "pikeOpen", "dancer", "cheer", "superman", "bow", "sit", "run1", "run2", "wingDown", "lunge"};
     static final String[] P_END = {"stretch", "star", "glide", "arch", "spread", "cheer", "reach", "dancer", "scale", "superman", "float", "heroic", "wingDown", "stag"};
@@ -256,9 +259,10 @@ public final class Hero {
     }
 
     // ---- procedural fall style
-    static Fall genFall() {
+    static Fall genFall() { return genFall(P_FALL); }
+    static Fall genFall(String[] pool) {
         boolean mir = chance(0.4f);
-        float[] A = variant(pick(P_FALL), 0.3f, mir), B = variant(pick(P_FALL), 0.3f, mir);
+        float[] A = variant(pick(pool), 0.3f, mir), B = variant(pick(pool), 0.3f, mir);
         float freq = rand(0.4f, 2.5f), mixAmp = rand();
         boolean diveBias = chance(0.4f);
         int mode = (int) wpick(0, 3, 1, 1.4f, 2, 2, 3, 1.4f, 4, 0.6f, 5, 1.2f); // follow, spin, sway, fixed, accel, wobble
@@ -358,7 +362,19 @@ public final class Hero {
         {hex("#7fe8ff"), hex("#b8f6ff"), hex("#58c8f0")}, // ear tips
         {hex("#eef9ff"), hex("#ffffff"), hex("#b4dbf4")}, // head
     };
+    // the Shadow: same build, ink-dark with a red eye (no scarf)
+    private static final float[][][] SHADOW_MAT = {
+        null,
+        {hex("#363a62"), hex("#5a5f9a"), hex("#22254a")}, // body
+        {hex("#1e2040"), hex("#2e3160"), hex("#14152e")}, // far limbs
+        {hex("#1c1e36"), hex("#2a2d4a"), hex("#12132a")}, // (unused: no scarf)
+        {hex("#2c3056"), hex("#464b84"), hex("#1c1e3c")}, // near limbs
+        {hex("#ff2a3a"), hex("#ff6a5a"), hex("#ff2a3a")}, // eye
+        {hex("#8a1c3a"), hex("#c02a4a"), hex("#5a1028")}, // ear tips
+        {hex("#3a3e68"), hex("#6064a4"), hex("#262a50")}, // head
+    };
     private static final int SEAM = 0x5d74b8, OUTLINE = 0x1c1f4e;
+    private static final int SHADOW_SEAM = 0x121326, SHADOW_OUTLINE = 0x3a0c1c;
     static final int SPR = 72, SC = 36;
 
     // ---------------------------------------------------------------- state
@@ -390,7 +406,19 @@ public final class Hero {
     private final byte[] buf = new byte[SPR * SPR];
     private final Pix[] ghostPool = new Pix[8]; private int ghostIdx = 0;
 
-    public Hero() {
+    /** true for the dark chaser: no scarf, no light, red eye, smoke instead of sparkles */
+    final boolean shadow;
+    private final float[][][] mat;
+    /** how close the chaser is, 0..1 (set by the game): makes the hero's falls more urgent */
+    public float threat = 0;
+    // a quick look back over the shoulder at the chaser
+    private float glanceT = 9, glanceDur = 0.6f; private boolean glanceAlarm; float alarmT = 9;
+    private boolean airRun = false;
+
+    public Hero() { this(false); }
+    public Hero(boolean shadow) {
+        this.shadow = shadow;
+        mat = shadow ? SHADOW_MAT : MAT;
         for (int i = 0; i < NJ; i++) shakePh[i] = rand(0, TAU);
         for (int i = 0; i < ghostPool.length; i++) ghostPool[i] = new Pix(SPR, SPR);
         newIdle();
@@ -399,7 +427,7 @@ public final class Hero {
     public void reset() {
         scarfShift = true; // the hero teleports back to the start height: carry the scarf along
         parts.clear(); rings.clear();
-        dead = false; landed = false; move = null; stum = null; shake = 0; dizzy = 0;
+        dead = false; landed = false; move = null; stum = null; shake = 0; dizzy = 0; glanceT = 9; alarmT = 9;
         rot = wrapAngle(rot);
         fall = FALLS[1]; trail.clear(); ghosts.clear();
         newIdle();
@@ -451,13 +479,19 @@ public final class Hero {
         beginBlend(0.14f);
         stum = null;
         move = m; mp = 0;
-        moveSpeed = rand(0.86f, 1.18f);
+        moveSpeed = rand(0.86f, 1.18f) * (1 + 0.25f * threat);
         moveRot0 = rot;
         moveSpin = m.mirSpin ? -m.spin : m.spin;
     }
     void startFall() {
-        if (chance(0.6f)) { fall = genFall(); fallJit = null; fallOv = fall.overlays; }
-        else { fall = weightedFall(fall.n); fallJit = randJit(0.25f); fallOv = chance(0.5f) ? makeOverlays(1) : new Overlay[0]; }
+        boolean urgent = threat > 0.15f;
+        if (chance(0.6f)) { fall = genFall(urgent ? P_FALL_URGENT : P_FALL); fallJit = null; fallOv = fall.overlays; }
+        else {
+            fall = weightedFall(fall.n);
+            if (urgent) for (int i = 0; i < 4 && RELAXED.contains(fall.n); i++) fall = weightedFall(fall.n);
+            fallJit = randJit(0.25f); fallOv = chance(0.5f) ? makeOverlays(1) : new Overlay[0];
+        }
+        airRun = urgent && chance(0.35f + 0.4f * threat);
         fallT = 0; rot = wrapAngle(rot); fallRot0 = rot;
         fallDir = chance(0.5f) ? -1 : 1;
         fallDur = rand(0.6f, 1.5f);
@@ -614,9 +648,52 @@ public final class Hero {
             float st = smoothstep(fallT / 0.35f);
             if (fallJit != null) for (int k = 0; k < NJ; k++) tgt[k] += fallJit[k] * st;
             for (Overlay ov : fallOv) ov.fn.f(fallT, tgt, st, Float.NaN);
+            if (threat > 0) { // pressing on: lean into it, and sometimes run on air
+                tgt[TB] += 0.2f * threat * st; tgt[EAR] += 0.3f * threat;
+                if (!fall.cont) rotT += 0.22f * threat * st;
+                if (airRun) {
+                    float u = st * smoothstep((threat - 0.3f) / 0.4f), a = time * (12 + 5 * threat);
+                    tgt[LNH] = lerp(tgt[LNH], 0.5f + sin(a) * 0.9f, u); tgt[LFH] = lerp(tgt[LFH], 0.5f - sin(a) * 0.9f, u);
+                    tgt[LNK] = lerp(tgt[LNK], 1.1f - cos(a) * 0.5f, u); tgt[LFK] = lerp(tgt[LFK], 1.1f + cos(a) * 0.5f, u);
+                    tgt[ANS] = lerp(tgt[ANS], -sin(a) * 1.3f, u * 0.8f); tgt[AFS] = lerp(tgt[AFS], sin(a) * 1.3f, u * 0.8f);
+                    tgt[ANE] = lerp(tgt[ANE], 1.3f, u * 0.8f); tgt[AFE] = lerp(tgt[AFE], 1.3f, u * 0.8f);
+                }
+            }
             cont = fall.cont;
             if (fallT > fallDur) startFall(); // long falls keep changing style
         }
+        // a glance back at the chaser: turn to face it for a moment
+        glanceT += dt; alarmT += dt;
+        if (glanceT < glanceDur && !dead && stum == null) {
+            float p = glanceT / glanceDur;
+            float b = smoothstep(p / 0.25f) * (1 - smoothstep((p - 0.6f) / 0.4f));
+            if (move == null) {
+                tgt[SX] = lerp(tgt[SX], -1, b);
+                if (!cont) rotT *= 1 - b * 0.7f;
+                tgt[HD] += 0.25f * b; tgt[TB] -= 0.15f * b;
+            } else tgt[HD] -= 0.3f * b; // mid-trick: just a flick of the head
+            tgt[EAR] = lerp(tgt[EAR], glanceAlarm ? -0.9f : -0.3f, b);
+            if (glanceAlarm) { tgt[ANS] = lerp(tgt[ANS], 1.2f, b * 0.6f); tgt[AFS] = lerp(tgt[AFS], 1.0f, b * 0.6f); tgt[LNH] = lerp(tgt[LNH], 1.2f, b * 0.5f); }
+        }
+        finish(dt, rotT, cont, prevRot, prevSx, env, mode);
+    }
+
+    /** look back at the chaser; `alarm` = it just lunged (flinch + "!") */
+    public void glance(boolean alarm) {
+        if (dead || stum != null || glanceT < glanceDur + 0.3f) return;
+        glanceT = 0; glanceDur = alarm ? rand(0.5f, 0.65f) : rand(0.55f, 0.8f); glanceAlarm = alarm;
+        if (alarm) { alarmT = 0; shake = Math.max(shake, 0.3f); }
+    }
+
+    /** the chaser: drive the rig straight from a target pose computed elsewhere */
+    public void drive(float dt, float x, float y, float[] pose, float rotT, boolean cont, Env env, float scroll, int mode) {
+        time += dt; this.x = x; this.y = y; scrollNow = scroll;
+        float prevRot = rot, prevSx = cur[SX];
+        System.arraycopy(pose, 0, tgt, 0, NK);
+        finish(dt, rotT, cont, prevRot, prevSx, env, mode);
+    }
+
+    private void finish(float dt, float rotT, boolean cont, float prevRot, float prevSx, Env env, int mode) {
         // losing-balance tremor layered over anything (decays; survives a flap)
         if (shake > 0.01f) {
             float a = shake * 0.55f;
@@ -643,7 +720,7 @@ public final class Hero {
         sxVel = (cur[SX] - prevSx) / Math.max(dt, 1e-4f);
 
         computeJoints(cur, rot, x, y);
-        updateScarf(dt, env, mode);
+        if (!shadow) updateScarf(dt, env, mode);
         updateFx(dt);
     }
 
@@ -737,7 +814,9 @@ public final class Hero {
 
     private static final int[] SPARK = {0xbef5ff, 0xffffff, 0xffbee6};
     private static final String[] LIMB_ENDS = {"haN", "haF", "ftN", "ftF"};
+    private static final int[] SMOKE = {0x1a1030, 0x241838, 0x2e1028, 0x140c22};
     private void updateFx(float dt) {
+        if (shadow) { shadowFx(dt); return; }
         if (move != null || stum != null || (dead && !landed)) {
             for (String k : LIMB_ENDS) {
                 float[] j = J.get(k);
@@ -761,6 +840,33 @@ public final class Hero {
         if ((abs(rotVel) > 7 || abs(sxVel) > 5) && ghostT <= 0 && !dead) { wantGhost = true; ghostT = 0.035f; }
         for (int i = ghosts.size() - 1; i >= 0; i--) { float[] g = (float[]) ghosts.get(i)[1]; g[2] += dt; if (g[2] > 0.2f) ghosts.remove(i); }
     }
+
+    /** the chaser leaves dark smoke behind instead of sparkles; faster = more smoke */
+    private void shadowFx(float dt) {
+        float[] m = J.get("mid");
+        float sp = Math.min(1, abs(rotVel) / 10 + abs(sxVel) / 6);
+        float rate = 14 + sp * 30 + fxBoost * 40;
+        if (rand() < dt * rate) addPart(m[0] + rand(-5, 5), m[1] + rand(-6, 6), rand(-70, -25), rand(-12, 12), rand(0.35f, 0.8f), chance(0.4f) ? 2 : 1, SMOKE[randi(0, 3)]);
+        for (String k : LIMB_ENDS) {
+            float[] j = J.get(k);
+            if (rand() < dt * (5 + fxBoost * 20)) addPart(j[0], j[1], rand(-40, -10), rand(-10, 10), rand(0.25f, 0.5f), 1, SMOKE[randi(0, 3)]);
+        }
+        fxBoost *= exp(-dt * 3);
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            float[] p = parts.get(i);
+            p[4] += dt;
+            if (p[4] >= p[5]) { parts.remove(i); continue; }
+            p[0] += p[2] * dt; p[1] += p[3] * dt;
+            float d = exp(-dt * 2); p[2] *= d; p[3] *= d; p[3] -= 6 * dt; // smoke drifts up a little
+        }
+        trail.add(new float[]{m[0] + scrollNow, m[1], time});
+        while (!trail.isEmpty() && time - trail.get(0)[2] > 0.35f) trail.remove(0);
+        ghostT -= dt;
+        if ((abs(rotVel) > 6 || abs(sxVel) > 5 || fxBoost > 0.5f) && ghostT <= 0) { wantGhost = true; ghostT = 0.04f; }
+        for (int i = ghosts.size() - 1; i >= 0; i--) { float[] g = (float[]) ghosts.get(i)[1]; g[2] += dt; if (g[2] > 0.25f) ghosts.remove(i); }
+    }
+    /** burst of smoke + afterimages (the chaser lunges) */
+    float fxBoost = 0;
 
     // ---------------------------------------------------------------- pixel rasterizer
     private float rk, rfx, rfy;
@@ -791,7 +897,7 @@ public final class Hero {
         java.util.Arrays.fill(buf, (byte) 0);
         int ox = (int) Math.floor(x * k), oy = (int) Math.floor(y * k);
         rk = k; rfx = x * k - ox; rfy = y * k - oy;
-        for (int i = 1; i < scarf.length; i++) {
+        if (!shadow) for (int i = 1; i < scarf.length; i++) {
             int wdt = i < 5 ? 2 : 1;
             line(new float[]{scarf[i - 1][0], scarf[i - 1][1]}, new float[]{scarf[i][0], scarf[i][1]}, wdt, wdt, 3);
         }
@@ -806,7 +912,10 @@ public final class Hero {
         float[] em = {lerp(e1b[0], e1t[0], 0.55f), lerp(e1b[1], e1t[1], 0.55f)};
         line(e1b, em, 2, 2, 7); line(em, e1t, 2, 1, 6);
         blob(J.get("head"), 5.3f * k * Math.max(0.75f, abs(jSx)), 5.3f * k, jRot, 7);
-        if (abs(jSx) > 0.3f) { float[] e = J.get("eye"); set(lx(e), ly(e), 5); set(lx(e), ly(e) + 1, 5); }
+        if (abs(jSx) > 0.3f) {
+            float[] e = J.get("eye"); set(lx(e), ly(e), 5); set(lx(e), ly(e) + 1, 5);
+            if (shadow) { float f = jSx > 0 ? 1 : -1; set(lx(e) - f, ly(e), 5); } // a narrowed, glaring eye
+        }
         line(J.get("sh"), J.get("elN"), 2, 2, 4); line(J.get("elN"), J.get("haN"), 2, 1, 4);
         // colourize: outline + top-light shading
         float[] tint = mix(c(255, 255, 255), env.pal.amb, 0.3f);
@@ -814,9 +923,10 @@ public final class Hero {
         int[][] pal = new int[8][];
         for (int m = 1; m < 8; m++) {
             pal[m] = new int[3];
-            for (int s = 0; s < 3; s++) pal[m][s] = 0xff000000 | rgb(m == 3 ? mul(MAT[m][s], tint) : mix(MAT[m][s], c(255, 255, 255), fl * 0.5f));
+            for (int s = 0; s < 3; s++) pal[m][s] = 0xff000000 | rgb(shadow ? (m == 5 ? mat[m][s] : mix(mat[m][s], c(90, 80, 130), env.flash * 0.5f))
+                    : m == 3 ? mul(mat[m][s], tint) : mix(mat[m][s], c(255, 255, 255), fl * 0.5f));
         }
-        int seam = 0xff000000 | SEAM, outline = (235 << 24) | OUTLINE;
+        int seam = 0xff000000 | (shadow ? SHADOW_SEAM : SEAM), outline = shadow ? (220 << 24) | SHADOW_OUTLINE : (235 << 24) | OUTLINE;
         int[] d = spr.p;
         for (int yy = 0; yy < SPR; yy++) for (int xx = 0; xx < SPR; xx++) {
             int i = yy * SPR + xx, m = buf[i];
@@ -842,6 +952,7 @@ public final class Hero {
     /** draws the hero into its pixel layers: `add` receives light effects (additive), `px` the sprite */
     public void drawPixel(Pix px, Pix add, float k, float scroll, Env env) {
         if (!hasJ) return;
+        if (shadow) { drawShadow(px, add, k, scroll, env); return; }
         float night = 1 - env.pal.light;
         int[] sp = rasterize(k, env);
         int sx = sp[0], sy = sp[1];
@@ -884,8 +995,9 @@ public final class Hero {
         px.blit(spr, sx, sy);
         // "!" pops above the head when balance is lost
         float[] h = J.get("head");
-        if (stum != null && stum.t < 0.5f) {
-            int bounce = round(sin(Math.min(1, stum.t / 0.12f) * PI) * 2);
+        float at = stum != null ? stum.t : alarmT;
+        if (at < 0.5f) {
+            int bounce = round(sin(Math.min(1, at / 0.12f) * PI) * 2);
             int ex = round(h[0] * k) + 4, ey = round((h[1] - 12) * k) - bounce;
             px.rect(ex - 1, ey - 1, 3, 7, OUTLINE, 1);
             px.rect(ex, ey, 1, 3, 0xffe27a, 1); px.rect(ex, ey + 4, 1, 1, 0xffe27a, 1);
@@ -911,10 +1023,54 @@ public final class Hero {
         }
     }
 
+    private void drawShadow(Pix px, Pix add, float k, float scroll, Env env) {
+        int[] sp = rasterize(k, env);
+        int sx = sp[0], sy = sp[1];
+        // smoke wake (drawn over the world, under the body)
+        for (int i = 1; i < trail.size(); i++) {
+            float f = i / (float) trail.size();
+            float[] ta = trail.get(i - 1), tb = trail.get(i);
+            float x0 = (ta[0] - scroll) * k, y0 = ta[1] * k, x1 = (tb[0] - scroll) * k, y1 = tb[1] * k;
+            int n = Math.max(1, (int) Math.ceil(Math.max(abs(x1 - x0), abs(y1 - y0))));
+            for (int j = 0; j < n; j++) { float t = j / (float) n; px.rect(round(lerp(x0, x1, t)), round(lerp(y0, y1, t)) - 1, 1, f > 0.6f ? 3 : 2, 0x1a1030, f * 0.45f); }
+        }
+        for (float[] p : parts) {
+            float f = p[4] / p[5];
+            float a = (1 - f) * (f < 0.15f ? f / 0.15f : 1) * 0.75f;
+            int s = (int) p[6] + (f > 0.5f ? 1 : 0);
+            px.rect(round((p[0] - scroll) * k), round(p[1] * k), s, s, (int) p[7], a);
+        }
+        for (Object[] g : ghosts) {
+            float[] gd = (float[]) g[1];
+            px.blit((Pix) g[0], round(gd[0] - scroll * k), (int) gd[1], (1 - gd[2] / 0.25f) * 0.4f, false);
+        }
+        px.blit(spr, sx, sy);
+        px.touch();
+        // the eye burns: a tiny additive glint
+        if (abs(jSx) > 0.3f) {
+            float[] e = J.get("eye");
+            add.disc(e[0] * k, e[1] * k + 0.5f, 2.2f, 0xff2a3a, 0.35f + 0.1f * sin(time * 9), true);
+            add.touch();
+        }
+        if (wantGhost) {
+            wantGhost = false;
+            Pix g = ghostPool[ghostIdx++ % ghostPool.length];
+            System.arraycopy(spr.p, 0, g.p, 0, spr.p.length);
+            g.tintOpaque(0x4a1028); g.touch();
+            ghosts.add(new Object[]{g, new float[]{sx + scroll * k, sy, 0}});
+        }
+    }
+
     /** soft light bloom at display resolution (lighting only) */
     public void drawBloom(Display d, float D, float ox, float oy, Env env) {
         if (!hasJ) return;
         float night = 1 - env.pal.light;
+        if (shadow) {
+            if (abs(jSx) < 0.3f) return;
+            float[] e = J.get("eye");
+            d.glow(0xff2030, e[0] * D + ox, e[1] * D + oy, (5 + sin(time * 9) * 0.6f) * D, 0.22f + night * 0.25f);
+            return;
+        }
         float[] c = J.get("mid");
         float r = (24 + night * 10 + sin(time * 3) * 1.5f) * D;
         d.glow(0x78dcff, c[0] * D + ox, c[1] * D + oy, r, 0.16f + night * 0.24f + env.flash * 0.15f);

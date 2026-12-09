@@ -27,6 +27,9 @@ public final class Game {
 
     public final Env env = new Env();
     public final Hero hero = new Hero();
+    /** the Shadow that chases the hero (visual only) */
+    public final Chaser chaser = new Chaser();
+    private float glanceCD = 3;
     public final Sound sfx;
     private final Store store;
 
@@ -134,11 +137,11 @@ public final class Game {
                 if (b != null) {
                     boolean ground = b[4] > 0;
                     String t = hero.stumble(b[2], b[3], b[0], b[1], ground);
-                    if (t != null) { sfx.stumble(t, ground); shake = Math.max(shake, 0.22f); }
+                    if (t != null) { sfx.stumble(t, ground); shake = Math.max(shake, 0.22f); chaser.heroStumbled(); }
                     brushCD = ground ? 30 : 12;
                 }
             }
-            for (Pipe p : pipes) if (!p.scored && p.x + PIPE_W / 2 <= PX) { p.scored = true; score++; pop = 1; sfx.score(score); }
+            for (Pipe p : pipes) if (!p.scored && p.x + PIPE_W / 2 <= PX) { p.scored = true; score++; pop = 1; sfx.score(score); chaser.heroScored(); }
             if (vy < MAX_V && !flapped) vy += GRAV;
             flapped = false;
             py = y;
@@ -172,7 +175,7 @@ public final class Game {
     }
     private void toReady() {
         mode = READY; y = py = 244; ryOff = 0; vy = 0; pipes.clear(); landed = false;
-        hero.reset();
+        hero.reset(); chaser.reset();
     }
     // A tap is applied the instant it arrives instead of waiting for the next 30 Hz tick: the tick
     // runs early and its time is borrowed from the accumulator, so the simulation still advances
@@ -260,7 +263,15 @@ public final class Game {
         env.update(dt, scroll);
         ryOff *= exp(-dt * 30);
         float ry = heroRenderY() + ryOff;
+        hero.threat = mode == PLAY ? 0.15f + 0.85f * chaser.closeness : 0;
         hero.update(dt, PX, ry, vy * 30, env, scroll, mode);
+        chaser.update(dt, PX, ry, env, scroll, mode, landed);
+        // the hero keeps an eye on the Shadow: looks back now and then, and flinches when it lunges
+        if (chaser.lunged) { hero.glance(true); sfx.lunge(); }
+        else if (mode != DEAD && (glanceCD -= dt) <= 0) {
+            hero.glance(false);
+            glanceCD = mode == PLAY ? rand(2.2f, 4.5f) * (1 - 0.4f * chaser.closeness) : rand(3, 6);
+        }
         sfx.update(env, mode == PLAY, vy * 30);
         shake *= exp(-dt * 7); white *= exp(-dt * 6); pop *= exp(-dt * 8);
         if (landed) panelT += dt;
@@ -287,6 +298,7 @@ public final class Game {
         env.drawEmissive(fg);
         fg.touch();
         hc.clear(); ha.clear();
+        chaser.drawPixel(hc, ha, k, scroll, env);
         hero.drawPixel(hc, ha, k, scroll, env);
         fx.clear();
         env.drawFront(fx);
@@ -302,6 +314,7 @@ public final class Game {
         d.pix(hc, ox, oy, W, H, false);
         env.crystalOx = -ff * ps;
         env.drawGlows(d, ps, ox, oy);
+        chaser.drawBloom(d, D, ox, oy, env);
         hero.drawBloom(d, D, ox, oy, env);
         d.pix(fx, ox, oy, W, H, false);
         // --- post
