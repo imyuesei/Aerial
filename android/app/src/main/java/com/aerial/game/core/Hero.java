@@ -928,10 +928,12 @@ public final class Hero {
         int[][] pal = new int[8][];
         for (int m = 1; m < 8; m++) {
             pal[m] = new int[3];
-            for (int s = 0; s < 3; s++) pal[m][s] = 0xff000000 | rgb(shadow ? (m == 5 ? mat[m][s] : mix(mat[m][s], c(90, 80, 130), env.flash * 0.5f))
+            for (int s = 0; s < 3; s++) pal[m][s] = 0xff000000 | rgb(shadow ? (m == 5 ? mat[m][s] : mix(mat[m][s], c(120, 110, 175), Math.max(env.flash * 0.5f, (1 - env.pal.light) * (s == 1 ? 0.45f : 0.28f))))
                     : m == 3 ? mul(mat[m][s], tint) : mix(mat[m][s], c(255, 255, 255), fl * 0.5f));
         }
-        int seam = 0xff000000 | (shadow ? SHADOW_SEAM : SEAM), outline = shadow ? (220 << 24) | SHADOW_OUTLINE : (235 << 24) | OUTLINE;
+        // at night the Shadow's outline becomes a glowing red rim so it never melts into the dark sky
+        int seam = 0xff000000 | (shadow ? SHADOW_SEAM : SEAM);
+        int outline = shadow ? (235 << 24) | rgb(mix(hex("#3a0c1c"), hex("#d42a4c"), clamp((1 - env.pal.light) * 1.3f, 0, 1))) : (235 << 24) | OUTLINE;
         int[] d = spr.p;
         for (int yy = 0; yy < SPR; yy++) for (int xx = 0; xx < SPR; xx++) {
             int i = yy * SPR + xx, m = buf[i];
@@ -1031,6 +1033,13 @@ public final class Hero {
     private void drawShadow(Pix px, Pix add, float k, float scroll, Env env) {
         int[] sp = rasterize(k, env);
         int sx = sp[0], sy = sp[1];
+        float night = 1 - env.pal.light;
+        { // a dim red aura, mostly at night
+            float[] c = J.get("mid");
+            float a = 0.03f + night * 0.09f + sin(time * 2.2f) * 0.01f;
+            add.disc(c[0] * k, c[1] * k, 12, 0xb01838, a, true); add.disc(c[0] * k, c[1] * k, 8, 0xc02040, a * 1.2f, true);
+            add.touch();
+        }
         // smoke wake (drawn over the world, under the body)
         for (int i = 1; i < trail.size(); i++) {
             float f = i / (float) trail.size();
@@ -1073,7 +1082,9 @@ public final class Hero {
         if (shadow) {
             if (abs(jSx) < 0.3f) return;
             float[] e = J.get("eye");
-            d.glow(0xff2030, e[0] * D + ox, e[1] * D + oy, (5 + sin(time * 9) * 0.6f) * D, 0.22f + night * 0.25f);
+            d.glow(0xff2030, e[0] * D + ox, e[1] * D + oy, (5 + sin(time * 9) * 0.6f) * D, 0.22f + night * 0.3f);
+            float[] c = J.get("mid");
+            d.glow(0xa01838, c[0] * D + ox, c[1] * D + oy, 18 * D, 0.03f + night * 0.10f);
             return;
         }
         float[] c = J.get("mid");
