@@ -315,8 +315,6 @@ public final class Sound implements Synth.Ticker {
     public void score(int n) { S.post(() -> doScore(n)); }
     public void stumble(String type, boolean ground) { S.post(() -> doStumble(type, ground)); }
     public void hit() { S.post(this::doHit); }
-    /** the Shadow lunges: a low, dark rush of air */
-    public void lunge() { S.post(this::doLunge); }
     public void land() { S.post(this::doLand); }
     public void start() { S.post(this::doStart); }
     /** short chime straight to the output so the volume can be judged while setting it */
@@ -344,18 +342,6 @@ public final class Sound implements Synth.Ticker {
         for (int i = 0; i < 5; i++) { g.gain.target(peak * rand(0.3f, 0.9f), tt, 0.12f); tt += rand(0.25f, 0.6f); }
         g.gain.target(0.0001f, tt, 0.9f);
         shot(brown, t0, 3.8f, rand(0.6f, 0.95f)).to(lp).to(g).to(sfxBus);
-    }
-    private void doLunge() {
-        if (master == null) return;
-        double t = S.time;
-        Synth.Biquad bp = S.filter(Synth.BP, 300, 1.2f);
-        bp.freq.setAt(220, t); bp.freq.expTo(650, t + 0.22); bp.freq.expTo(180, t + 0.45);
-        Synth.Gain g = S.gain(1); env(g.gain, t, 0.06f, 0.22f, 0.4f);
-        shot(white, t, 0.5f, 1).to(bp).to(g).to(panner(-0.35f)).to(sfxBus);
-        Synth.Osc o = S.osc(Synth.SIN, 90);
-        o.freq.setAt(90, t); o.freq.expTo(48, t + 0.3);
-        Synth.Gain og = S.gain(1); env(og.gain, t, 0.03f, 0.1f, 0.3f);
-        o.at(t).until(t + 0.35); o.to(og).to(sfxBus);
     }
     private void doFlap(float mdur, float spin, int twists, String kind, boolean chime) {
         if (master == null) return;
