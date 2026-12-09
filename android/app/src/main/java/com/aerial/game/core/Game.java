@@ -127,7 +127,7 @@ public final class Game {
             scrollTicks++;
             if (flapQ) {
                 flapQ = false;
-                if (y > -48) { vy = FLAP_V; flapped = true; sfx.flap(hero.flap()); }
+                if (y > -48) { vy = FLAP_V; flapped = true; sfx.flap(hero.flap()); chaser.heroFlapped(); }
             }
             int c = crashed();
             if (c != 0) { die(c == 1); return; }
@@ -266,9 +266,9 @@ public final class Game {
         hero.threat = mode == PLAY ? 0.15f + 0.85f * chaser.closeness : 0;
         hero.update(dt, PX, ry, vy * 30, env, scroll, mode);
         chaser.update(dt, PX, ry, env, scroll, mode, landed);
-        // the hero keeps an eye on the Shadow: looks back now and then, and flinches when it lunges
-        if (chaser.lunged) { hero.glance(true); sfx.lunge(); }
-        else if (mode != DEAD && (glanceCD -= dt) <= 0) {
+        // the hero keeps an eye on the Shadow: looks back at it now and then
+        if (chaser.lunged) sfx.lunge();
+        if (mode != DEAD && (glanceCD -= dt) <= 0) {
             hero.glance(false);
             glanceCD = mode == PLAY ? rand(2.2f, 4.5f) * (1 - 0.4f * chaser.closeness) : rand(3, 6);
         }

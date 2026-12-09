@@ -683,11 +683,17 @@ public final class Hero {
         finish(dt, rotT, cont, prevRot, prevSx, env, mode);
     }
 
-    /** look back at the chaser; `alarm` = it just lunged (flinch + "!") */
+    /** the Shadow's own flap: a fresh acrobatic move of its own choosing, with a puff of smoke */
+    public void shadowFlap() {
+        startMove(pickMove());
+        fxBoost = Math.max(fxBoost, 0.35f);
+    }
+
+    /** look back at the chaser; `alarm` adds a flinch */
     public void glance(boolean alarm) {
         if (dead || stum != null || glanceT < glanceDur + 0.3f) return;
         glanceT = 0; glanceDur = alarm ? rand(0.5f, 0.65f) : rand(0.55f, 0.8f); glanceAlarm = alarm;
-        if (alarm) { alarmT = 0; shake = Math.max(shake, 0.3f); }
+        if (alarm) shake = Math.max(shake, 0.3f);
     }
 
     /** the chaser: drive the rig straight from a target pose computed elsewhere */
